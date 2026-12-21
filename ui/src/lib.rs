@@ -1,25 +1,637 @@
-use telemetry::wide;
-use windows_sys::Win32::UI::WindowsAndMessaging::*;
-
-pub fn run() {
-    let title = wide("Pulse");
+mod paint;
+mod screens;
+use paint::*;
+use state::*;
+use std::{
+    cell::RefCell,
+    ptr::{null, null_mut},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, Sender},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use telemetry::*;
+use windows_sys::Win32::{
+    Foundation::*,
+    Graphics::Gdi::*,
+    System::{LibraryLoader::GetModuleHandleW, Threading::*},
+    UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::ShellExecuteW, WindowsAndMessaging::*},
+};
+#[derive(Clone, Copy, PartialEq)]
+enum Hit {
+    Page(usize),
+    Theme(Theme),
+    Search,
+    Run,
+    Pin,
+    Min,
+    Max,
+    Close,
+    Filter(usize),
+    Mode(bool),
+    Sort(usize),
+    Row(Key),
+    Tab(usize),
+    Back,
+    Action(Action, bool),
+    Member(Key),
+    Clear,
+}
+enum Event {
+    Details(Key, Details),
+    Notice(String),
+}
+#[derive(Default)]
+struct Inspector {
+    key: Key,
+    details: Details,
+    tab: usize,
+    scroll: usize,
+}
+struct App {
+    theme: Theme,
+    page: usize,
+    view: View,
+    s: Sample,
+    hist: History,
+    ins: Option<Inspector>,
+    hits: Vec<(Rect, Hit)>,
+    mouse: Point,
+    focus: bool,
+    run: bool,
+    input: String,
+    pin: bool,
+    demo: bool,
+    notice: String,
+    until: Instant,
+    tx: Sender<Event>,
+    rx: Receiver<Event>,
+    latest: Arc<Mutex<Option<Sample>>>,
+    painter: Option<Paint>,
+    scroll_max: usize,
+}
+fn demo_sample(n: f64) -> Sample {
+    let mut s = Sample {
+        total: 16384. * MIB,
+        used: (8000. + 1000. * n.sin()) * MIB,
+        cpu: Some(25. + 15. * n.sin()),
+        disk: Some((10. + 9. * n.cos()) * MIB),
+        net: Some((5. + 4. * n.sin()) * MIB),
+        ..Default::default()
+    };
+    for i in 1..90 {
+        let v = (n + i as f64).sin() + 1.;
+        s.processes.push(Process {
+            key: Key { pid: i, birth: 1 },
+            name: format!("Studio {:02}.exe", i % 27),
+            app: i % 4 == 0,
+            system: i % 7 == 0,
+            eco: i % 3 == 0,
+            cpu: Some(v),
+            gpu: Some(v * 2.),
+            memory: Some(v * 120. * MIB),
+            disk: Some(v * 10000.),
+            net: Some(v * 1200.),
+            ..Default::default()
+        })
+    }
+    s
+}
+impl App {
+    fn new() -> Self {
+        let demo = std::env::args().any(|x| x == "--demo");
+        let (tx, rx) = mpsc::channel();
+        let latest = Arc::new(Mutex::new(None));
+        let slot = latest.clone();
+        thread::spawn(move || {
+            let mut sampler = (!demo).then(Sampler::default);
+            let start = Instant::now();
+            loop {
+                let t = Instant::now();
+                let s = if let Some(x) = &mut sampler {
+                    x.read()
+                } else {
+                    demo_sample(start.elapsed().as_secs_f64())
+                };
+                if let Ok(mut val) = slot.lock() {
+                    *val = Some(s)
+                }
+                thread::sleep(Duration::from_secs(1).saturating_sub(t.elapsed()));
+            }
+        });
+        Self {
+            demo,
+            tx,
+            rx,
+            latest,
+            theme: Theme::Dark,
+            page: 0,
+            view: View::default(),
+            s: Sample::default(),
+            hist: History::default(),
+            ins: None,
+            hits: vec![],
+            mouse: (-1., -1.),
+            focus: false,
+            run: false,
+            input: String::new(),
+            pin: false,
+            notice: String::new(),
+            until: Instant::now(),
+            painter: None,
+            scroll_max: 0,
+        }
+    }
+    fn show(&mut self, message: impl Into<String>) {
+        self.notice = message.into();
+        self.until = Instant::now() + Duration::from_secs(5);
+    }
+    fn tick(&mut self) -> bool {
+        let mut changed = false;
+        if let Ok(mut guard) = self.latest.try_lock()
+            && let Some(s) = guard.take()
+        {
+            self.hist.push(std::mem::replace(&mut self.s, s));
+            changed = true;
+        }
+        while let Ok(e) = self.rx.try_recv() {
+            match e {
+                Event::Details(k, d) => {
+                    if let Some(ins) = &mut self.ins
+                        && k == ins.key
+                    {
+                        ins.details = d
+                    }
+                }
+                Event::Notice(m) => self.show(m),
+            }
+            changed = true;
+        }
+        changed
+    }
+    fn inspect(&mut self, k: Key) {
+        self.ins = Some(Inspector {
+            key: k,
+            ..Default::default()
+        });
+        if self.demo {
+            return;
+        }
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(Event::Details(k, inspect(k)));
+        });
+    }
+    fn execute(&mut self, h: HWND, a: Action, tree: bool) {
+        if self.demo {
+            self.show("Actions are disabled in demo mode");
+            return;
+        }
+        let Some(i) = &self.ins else { return };
+        let Some(p) = self.s.processes.iter().find(|p| p.key == i.key) else {
+            self.show("Process has exited");
+            return;
+        };
+        let keys = if tree {
+            children(&self.s.processes, i.key)
+        } else {
+            vec![i.key]
+        };
+        let label = match a {
+            Action::End if tree => format!("End tree ({} processes)", keys.len()),
+            Action::End => "End process".into(),
+            Action::Priority(_) => "Change priority".into(),
+            Action::Affinity(_) => "Change CPU affinity".into(),
+            Action::Efficiency(_) => "Change efficiency mode".into(),
+        };
+        let detail = if a == Action::End {
+            "\n\nUnsaved work may be lost."
+        } else {
+            ""
+        };
+        if !confirm(
+            h,
+            &format!("{label} for {} (PID {})?{detail}", p.name, p.key.pid),
+        ) {
+            return;
+        }
+        let tx = self.tx.clone();
+        let key = i.key;
+        thread::spawn(move || {
+            let result = apply(&keys, a);
+            if result.is_ok() && a != Action::End {
+                let _ = tx.send(Event::Details(key, inspect(key)));
+            }
+            let _ = tx.send(Event::Notice(
+                result.err().unwrap_or_else(|| "Action completed".into()),
+            ));
+        });
+    }
+    fn hit(&self) -> Option<Hit> {
+        self.hits
+            .iter()
+            .rev()
+            .find(|x| inside(x.0, self.mouse))
+            .map(|x| x.1)
+    }
+    fn click(&mut self, h: HWND) {
+        let act = self.hit();
+        self.focus = false;
+        if act != Some(Hit::Run) {
+            self.run = false
+        }
+        let Some(act) = act else { return };
+        match act {
+            Hit::Page(n) => {
+                self.page = n;
+                self.ins = None;
+                self.view.query.clear();
+                self.view.offset = 0;
+            }
+            Hit::Theme(t) => self.theme = t,
+            Hit::Search => {
+                self.focus = true;
+                self.ins = None;
+                if self.page != 2 {
+                    self.page = 0
+                }
+            }
+            Hit::Clear => {
+                self.view.query.clear();
+                self.view.offset = 0;
+            }
+            Hit::Run => {
+                if self.demo {
+                    self.show("Unavailable in demo mode")
+                } else if self.run {
+                    self.launch()
+                } else {
+                    self.run = true;
+                    self.focus = true;
+                    self.input.clear()
+                }
+            }
+            Hit::Pin => unsafe {
+                self.pin = !self.pin;
+                SetWindowPos(
+                    h,
+                    if self.pin {
+                        HWND_TOPMOST
+                    } else {
+                        HWND_NOTOPMOST
+                    },
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE,
+                );
+            },
+            Hit::Min => unsafe {
+                ShowWindow(h, SW_MINIMIZE);
+            },
+            Hit::Max => unsafe {
+                ShowWindow(
+                    h,
+                    if IsZoomed(h) != 0 {
+                        SW_RESTORE
+                    } else {
+                        SW_MAXIMIZE
+                    },
+                );
+            },
+            Hit::Close => unsafe {
+                PostMessageW(h, WM_CLOSE, 0, 0);
+            },
+            Hit::Filter(n) => {
+                self.view.filter = n;
+                self.view.offset = 0
+            }
+            Hit::Mode(pro) => {
+                self.view.pro = pro;
+                self.view.offset = 0
+            }
+            Hit::Sort(n) => self.view.sort(n),
+            Hit::Back => self.ins = None,
+            Hit::Row(k) | Hit::Member(k) => self.inspect(k),
+            Hit::Tab(n) => {
+                if let Some(i) = &mut self.ins {
+                    i.tab = n;
+                    i.scroll = 0
+                }
+            }
+            Hit::Action(a, tree) => self.execute(h, a, tree),
+        }
+    }
+    fn launch(&mut self) {
+        let cmd = self.input.trim().trim_matches('"').to_owned();
+        self.run = false;
+        self.focus = false;
+        if cmd.is_empty() || self.demo {
+            return;
+        }
+        let tx = self.tx.clone();
+        thread::spawn(move || unsafe {
+            if ShellExecuteW(
+                null_mut(),
+                wide("open").as_ptr(),
+                wide(&cmd).as_ptr(),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            ) as usize
+                <= 32
+            {
+                let _ = tx.send(Event::Notice("Could not open this application".into()));
+            }
+        });
+    }
+    fn key(&mut self, h: HWND, k: u16) {
+        let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
+        match k {
+            VK_ESCAPE => {
+                if self.focus {
+                    self.run = false;
+                    self.focus = false
+                } else {
+                    self.ins = None
+                }
+            }
+            VK_RETURN if self.run => self.launch(),
+            VK_RETURN => self.focus = false,
+            VK_K if ctrl => {
+                self.focus = true;
+                self.run = false;
+                self.ins = None;
+                if self.page != 2 {
+                    self.page = 0
+                }
+            }
+            VK_BACK if self.focus => {
+                self.edit().pop();
+                self.view.offset = 0;
+            }
+            VK_V if ctrl && self.focus => {
+                if let Some(s) = clipboard(h) {
+                    self.edit().push_str(&s);
+                    self.view.offset = 0;
+                }
+            }
+            VK_DOWN => self.scroll(1),
+            VK_UP => self.scroll(-1),
+            VK_NEXT => self.scroll(10),
+            VK_PRIOR => self.scroll(-10),
+            _ => {}
+        }
+    }
+    fn edit(&mut self) -> &mut String {
+        if self.run {
+            &mut self.input
+        } else {
+            &mut self.view.query
+        }
+    }
+    fn scroll(&mut self, n: isize) {
+        let offset = if let Some(i) = &mut self.ins {
+            &mut i.scroll
+        } else {
+            &mut self.view.offset
+        };
+        *offset = offset.saturating_add_signed(n).min(self.scroll_max);
+    }
+    fn draw(&mut self, h: HWND) {
+        unsafe {
+            let mut r = RECT::default();
+            GetClientRect(h, &mut r);
+            let dpi = GetDpiForWindow(h);
+            let (w, ht) = (r.right as u32, r.bottom as u32);
+            if w == 0 || ht == 0 {
+                return;
+            }
+            let current = self
+                .painter
+                .take()
+                .filter(|p| p.pixels == (w, ht) && p.dpi == dpi);
+            if let Some(mut p) = current.or_else(|| {
+                Paint::new(windows::Win32::Foundation::HWND(h), w, ht, dpi, self.theme).ok()
+            }) {
+                p.begin(self.theme);
+                self.hits.clear();
+                self.screen(&mut p);
+                if p.end() {
+                    self.painter = Some(p)
+                } else {
+                    InvalidateRect(h, null(), 0);
+                }
+            }
+        }
+    }
+}
+fn clipboard(h: HWND) -> Option<String> {
     unsafe {
-        let hwnd = CreateWindowExW(
+        use windows_sys::Win32::System::{DataExchange::*, Memory::*};
+        if OpenClipboard(h) == 0 {
+            return None;
+        }
+        let handle = GetClipboardData(13);
+        let ptr = GlobalLock(handle) as *const u16;
+        let out = if ptr.is_null() {
+            None
+        } else {
+            let n = GlobalSize(handle).min(16384) / 2;
+            let data = std::slice::from_raw_parts(ptr, n);
+            let s =
+                String::from_utf16_lossy(&data[..data.iter().position(|x| *x == 0).unwrap_or(n)]);
+            GlobalUnlock(handle);
+            Some(s)
+        };
+        CloseClipboard();
+        out
+    }
+}
+fn confirm(h: HWND, msg: &str) -> bool {
+    unsafe {
+        MessageBoxW(
+            h,
+            wide(msg).as_ptr(),
+            wide("Pulse").as_ptr(),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+        ) == IDYES
+    }
+}
+thread_local! {static APP:RefCell<Option<App>>=const{RefCell::new(None)};}
+fn point(l: LPARAM, dpi: u32) -> Point {
+    let f = 96. / dpi as f32;
+    ((l as i16) as f32 * f, ((l >> 16) as i16) as f32 * f)
+}
+unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match m {
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                return 0;
+            }
+            WM_ERASEBKGND => return 1,
+            WM_GETMINMAXINFO => {
+                let mm = &mut *(l as *mut MINMAXINFO);
+                let d = GetDpiForWindow(h) as i32;
+                mm.ptMinTrackSize = POINT {
+                    x: 940 * d / 96,
+                    y: 560 * d / 96,
+                };
+                let mut info = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info) != 0 {
+                    let r = info.rcWork;
+                    mm.ptMaxPosition = POINT {
+                        x: r.left - info.rcMonitor.left,
+                        y: r.top - info.rcMonitor.top,
+                    };
+                    mm.ptMaxSize = POINT {
+                        x: r.right - r.left,
+                        y: r.bottom - r.top,
+                    };
+                }
+                return 0;
+            }
+            WM_NCCALCSIZE => return 0,
+            WM_DPICHANGED => {
+                let r = *(l as *const RECT);
+                SetWindowPos(
+                    h,
+                    null_mut(),
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+                return 0;
+            }
+            WM_NCHITTEST => {
+                let mut r = RECT::default();
+                GetWindowRect(h, &mut r);
+                let x = l as i16 as i32 - r.left;
+                let y = (l >> 16) as i16 as i32 - r.top;
+                let right = r.right - r.left - x;
+                let bottom = r.bottom - r.top - y;
+                if IsZoomed(h) == 0 {
+                    let edge = match (x < 6, right < 6, y < 6, bottom < 6) {
+                        (true, _, true, _) => HTTOPLEFT,
+                        (_, true, true, _) => HTTOPRIGHT,
+                        (true, _, _, true) => HTBOTTOMLEFT,
+                        (_, true, _, true) => HTBOTTOMRIGHT,
+                        (true, ..) => HTLEFT,
+                        (_, true, ..) => HTRIGHT,
+                        (_, _, true, _) => HTTOP,
+                        (_, _, _, true) => HTBOTTOM,
+                        _ => 0,
+                    };
+                    if edge != 0 {
+                        return edge as isize;
+                    }
+                }
+                let d = GetDpiForWindow(h) as f32 / 96.;
+                return if (y as f32) < 62. * d && (right as f32) > 490. * d {
+                    HTCAPTION as isize
+                } else {
+                    HTCLIENT as isize
+                };
+            }
+            _ => {}
+        }
+        let handled = APP.with(|cell| {
+            let Ok(mut guard) = cell.try_borrow_mut() else {
+                return false;
+            };
+            let Some(a) = guard.as_mut() else {
+                return false;
+            };
+            match m {
+                WM_PAINT => {
+                    let mut ps = PAINTSTRUCT::default();
+                    BeginPaint(h, &mut ps);
+                    a.draw(h);
+                    EndPaint(h, &ps);
+                    return true;
+                }
+                WM_MOUSEMOVE | WM_LBUTTONDOWN => {
+                    a.mouse = point(l, GetDpiForWindow(h));
+                    if m == WM_LBUTTONDOWN {
+                        a.click(h)
+                    }
+                }
+                WM_MOUSEWHEEL => a.scroll(-3 * ((w >> 16) as i16 as isize) / 120),
+                WM_KEYDOWN => a.key(h, w as u16),
+                WM_CHAR if a.focus => {
+                    if let Some(c) = char::from_u32(w as u32)
+                        && !c.is_control()
+                        && a.edit().len() < 1024
+                    {
+                        a.edit().push(c);
+                        a.view.offset = 0;
+                    }
+                }
+                WM_TIMER => {
+                    if !a.tick() {
+                        return true;
+                    }
+                }
+                WM_SIZE => {}
+                _ => return false,
+            }
+            InvalidateRect(h, null(), 0);
+            true
+        });
+        if handled {
+            0
+        } else {
+            DefWindowProcW(h, m, w, l)
+        }
+    }
+}
+pub fn run() {
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let instance = GetModuleHandleW(null());
+        let name = wide("PulseWindow");
+        let class = WNDCLASSW {
+            hInstance: instance,
+            lpszClassName: name.as_ptr(),
+            lpfnWndProc: Some(proc),
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            ..Default::default()
+        };
+        RegisterClassW(&class);
+        let scale = GetDpiForSystem() as i32;
+        let w = (1190 * scale / 96).min(GetSystemMetrics(SM_CXSCREEN) - 40);
+        let ht = (760 * scale / 96).min(GetSystemMetrics(SM_CYSCREEN) - 80);
+        let h = CreateWindowExW(
             0,
-            wide("STATIC").as_ptr(),
-            title.as_ptr(),
-            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            1000,
-            700,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null(),
+            name.as_ptr(),
+            wide("Pulse").as_ptr(),
+            WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU,
+            (GetSystemMetrics(SM_CXSCREEN) - w) / 2,
+            (GetSystemMetrics(SM_CYSCREEN) - ht) / 2,
+            w,
+            ht,
+            null_mut(),
+            null_mut(),
+            instance,
+            null(),
         );
+        if h.is_null() {
+            return;
+        }
+        APP.with(|a| a.replace(Some(App::new())));
+        SetTimer(h, 1, 150, None);
+        ShowWindow(h, SW_SHOW);
         let mut msg = MSG::default();
-        while IsWindow(hwnd) != 0 && GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

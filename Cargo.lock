@@ -59,6 +59,7 @@ dependencies = [
  "state",
  "telemetry",
  "windows",
+ "windows-numerics",
  "windows-sys",
 ]
 
