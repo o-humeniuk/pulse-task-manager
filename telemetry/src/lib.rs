@@ -51,6 +51,7 @@ pub struct Port {
 }
 #[derive(Default, Clone)]
 pub struct Sample {
+    pub pressure: pressure::Pressure,
     pub temps: Vec<(String, f64)>,
     pub processes: Vec<Process>,
     pub cpu: Option<f64>,
@@ -372,6 +373,7 @@ impl Sampler {
         unsafe {
             let mut s = Sample {
                 temps: history::temperatures(),
+                pressure: pressure::read(),
                 ..Default::default()
             };
             let gpu = self.counters.fill(&mut s);
@@ -475,5 +477,6 @@ fn ratios() {
 }
 mod actions;
 pub mod history;
+pub mod pressure;
 pub use actions::*;
 pub mod locks;
