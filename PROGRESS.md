@@ -7,3 +7,4 @@
 - Processes merged in #8 after both Windows checks. Added live, 24-hour and ten-day Performance views with uptime and hover readings.
 - Performance merged in #9. Issues #10 to #13 cover per-process rates, folder limits and thermal sensors. The lock probe verified both file and folder ownership and release from a disposable window.
 - Locks and Ports merged in #14. Verified successful lock release on the dedicated test window. Added an embedded application icon.
+- Dark icon merged in #15. Opened all four pages plus inspector in a native demo rendering test at normal and minimum sizes. Fixed compact labels and verified clean release shutdown. Began the live stability check.

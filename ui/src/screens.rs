@@ -47,7 +47,13 @@ impl App {
             c.fg,
         );
         p.label(
-            if self.demo { "Pulse • Demo" } else { "Pulse" },
+            if self.demo && side < 180. {
+                "Demo"
+            } else if self.demo {
+                "Pulse • Demo"
+            } else {
+                "Pulse"
+            },
             [56., 10., side - 60., 42.],
             18,
             c.fg,
@@ -121,9 +127,23 @@ impl App {
                     percent(usage(&self.s))
                 )
             } else {
-                format!("{} / {}", percent(self.s.cpu), percent(usage(&self.s)))
+                {
+                    let compact = |n: Option<f64>| {
+                        n.map(|v| format!("{v:.0}%")).unwrap_or_else(|| "—".into())
+                    };
+                    format!(
+                        "CPU {} RAM {}",
+                        compact(self.s.cpu),
+                        compact(usage(&self.s))
+                    )
+                }
             };
-            p.num(&line, [x + 142., 10., space - 8., 42.], 13, c.sub)
+            p.num(
+                &line,
+                [x + 142., 10., space - 8., 42.],
+                if space < 160. { 11 } else { 13 },
+                c.sub,
+            )
         }
         let sr = [search, 15., 168., 33.];
         p.fill(sr, 8., c.panel, true);
@@ -438,7 +458,11 @@ impl App {
             c.sub,
         );
         p.num(
-            "Disk I/O includes all I/O  ·  Network: Not available",
+            if self.demo {
+                "Demo data"
+            } else {
+                "Disk I/O includes all I/O  ·  Network unavailable"
+            },
             [x + 300., p.h - 39., w - 302., 34.],
             12,
             c.sub,
@@ -591,7 +615,11 @@ impl App {
             )
         }
         p.label(
-            &format!("CPU affinity   ·   {} cores", d.affinity.count_ones()),
+            &if d.affinity == 0 {
+                "CPU affinity".into()
+            } else {
+                format!("CPU affinity   ·   {} cores", d.affinity.count_ones())
+            },
             [a, 249., 244., 31.],
             -14,
             c.fg,

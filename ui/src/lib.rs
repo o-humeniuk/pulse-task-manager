@@ -680,5 +680,7 @@ pub fn run() {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        // Drop Direct2D and DirectWrite resources before Windows begins thread teardown.
+        APP.with(|a| a.replace(None));
     }
 }
