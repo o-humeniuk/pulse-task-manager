@@ -254,3 +254,4 @@ mod tests {
         assert_eq!(h.0.len(), 60);
     }
 }
+pub mod diagnostics;
