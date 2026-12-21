@@ -1,0 +1,8 @@
+# Decisions
+
+- Git 2.56.1 and GitHub CLI 2.108.0 were present. Authentication returned a personal user account. Keep the existing installations.
+- No Rust installation, MSVC tools or Windows SDK were detected. Requested only Rustlang.Rustup (stable x64 MSVC with rustfmt and Clippy) and Microsoft.VisualStudio.2022.BuildTools (x64/x86 VC tools and SDK 26100) through winget. Verify installations before building.
+- Use a repository-local Git identity with a generic display name and the authenticated account's GitHub noreply commit address. Keep machine details, diagnostic output and screenshots out of source control.
+- Target x64 Windows 11. Use one-second sampling and retain 60 points. Use dark theme initially and allow an in-memory theme switch. Avoid registry writes.
+- Keep the main process unelevated. Check process identity and critical status before destructive actions. Refuse operations when safety cannot be established.
+- Installed Rustup 1.29.3 with Rust 1.100.1 and Visual Studio Build Tools 17.14.47 with SDK 26100. Verified the component inventory and linked the first release executable. No other packages installed via winget.

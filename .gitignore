@@ -1,0 +1,10 @@
+/target/
+/.local/
+*.log
+*.dmp
+*.csv
+*.pdb
+*.exe
+*.png
+*.jpg
+.env*
