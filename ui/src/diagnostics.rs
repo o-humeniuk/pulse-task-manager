@@ -96,6 +96,13 @@ impl App {
                 tab == i,
             )
         }
+        self.btn(
+            p,
+            Hit::ToggleDiagnostics,
+            [x + 310., 78., 125., 34.],
+            "‹ Back   Ctrl+D",
+            false,
+        );
         if tab == 2 {
             return self.docker_page(p, x, w);
         }

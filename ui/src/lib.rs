@@ -29,6 +29,7 @@ use windows_sys::Win32::{
 };
 #[derive(Clone, Copy, PartialEq)]
 enum Hit {
+    ToggleDiagnostics,
     Snapshot,
     DockerSort(usize),
     Diag(Control),
@@ -72,6 +73,7 @@ struct App {
     tools: Tools,
     theme: Theme,
     page: usize,
+    last_page: usize,
     view: View,
     s: Sample,
     hist: History,
@@ -177,6 +179,7 @@ impl App {
             rx,
             latest,
             theme: Theme::Dark,
+            last_page: 0,
             page: if std::env::args().any(|s| s == "--dev") {
                 4
             } else {
@@ -311,15 +314,8 @@ impl App {
             Hit::Diag(control) => self.control(control),
             Hit::Snapshot => self.snapshot(),
             Hit::DockerSort(n) => self.docker_sort(n),
-            Hit::Page(n) => {
-                if n == 4 {
-                    self.diag.update(&self.s)
-                }
-                self.page = n;
-                self.ins = None;
-                self.view.query.clear();
-                self.view.offset = 0;
-            }
+            Hit::Page(n) => self.navigate(n),
+            Hit::ToggleDiagnostics => self.toggle_diagnostics(),
             Hit::Theme(t) => self.theme = t,
             Hit::Tool(tool) => self.tool(h, tool),
             Hit::Range(n) => {
@@ -425,19 +421,29 @@ impl App {
             }
         });
     }
+    fn navigate(&mut self, n: usize) {
+        if n == 4 {
+            if self.page != 4 {
+                self.last_page = self.page
+            }
+            self.diag.update(&self.s)
+        }
+        self.page = n;
+        self.ins = None;
+        self.run = false;
+        self.focus = false;
+        self.tools.editing = false;
+        self.view.query.clear();
+        self.view.offset = 0;
+    }
+    fn toggle_diagnostics(&mut self) {
+        let next = if self.page == 4 { self.last_page } else { 4 };
+        self.navigate(next)
+    }
     fn key(&mut self, h: HWND, k: u16) {
         let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
         match k {
-            VK_D if ctrl => {
-                self.control(Control::Tab(0));
-                self.page = 4;
-                self.ins = None;
-                self.focus = false;
-                self.run = false;
-                self.view.query.clear();
-                self.view.offset = 0;
-                self.diag.update(&self.s)
-            }
+            VK_D if ctrl => self.toggle_diagnostics(),
             VK_ESCAPE => {
                 if self.focus {
                     self.run = false;
@@ -667,6 +673,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     }
                 }
                 WM_MOUSEWHEEL => a.scroll(-3 * ((w >> 16) as i16 as isize) / 120),
+                WM_KEYDOWN
+                    if w as u16 == VK_D
+                        && (l & (1 << 30)) != 0
+                        && GetKeyState(VK_CONTROL as i32) < 0 =>
+                {
+                    return true;
+                }
                 WM_KEYDOWN => a.key(h, w as u16),
                 WM_CHAR if a.focus => {
                     if let Some(c) = char::from_u32(w as u32)
