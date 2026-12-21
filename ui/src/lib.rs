@@ -1,5 +1,7 @@
+mod containers;
 mod diagnostics;
 mod paint;
+use containers::Containers;
 use diagnostics::{Control, Diagnostics};
 mod tools;
 use tools::{Tool, Tools};
@@ -27,6 +29,8 @@ use windows_sys::Win32::{
 };
 #[derive(Clone, Copy, PartialEq)]
 enum Hit {
+    Snapshot,
+    DockerSort(usize),
     Diag(Control),
     Tool(Tool),
     Page(usize),
@@ -49,6 +53,7 @@ enum Hit {
     Range(usize),
 }
 enum Event {
+    Docker(Result<Vec<docker::Container>, String>),
     Found(String, Result<Vec<(Key, String)>, String>),
     Details(Key, Details),
     Notice(String),
@@ -62,6 +67,7 @@ struct Inspector {
     scroll: usize,
 }
 struct App {
+    containers: Containers,
     diag: Diagnostics,
     tools: Tools,
     theme: Theme,
@@ -187,6 +193,7 @@ impl App {
             painter: None,
             scroll_max: 0,
             tools: Tools::default(),
+            containers: Containers::default(),
             diag: Diagnostics::default(),
             archive: Archive::empty(),
             range: 0,
@@ -217,6 +224,7 @@ impl App {
                 Event::Notice(m) => self.show(m),
                 Event::Archive(a) => self.archive = *a,
                 Event::Found(path, result) => self.found(path, result),
+                Event::Docker(result) => self.containers.receive(result),
             }
             changed = true;
         }
@@ -297,6 +305,8 @@ impl App {
         let Some(act) = act else { return };
         match act {
             Hit::Diag(control) => self.control(control),
+            Hit::Snapshot => self.snapshot(),
+            Hit::DockerSort(n) => self.docker_sort(n),
             Hit::Page(n) => {
                 if n == 4 {
                     self.diag.update(&self.s)

@@ -87,7 +87,7 @@ impl App {
     pub(super) fn diagnostics(&mut self, p: &mut Paint, x: f32, w: f32) {
         let c = p.c;
         let tab = self.diag.tab;
-        for (i, label) in ["Slowdowns", "Dev tools"].iter().enumerate() {
+        for (i, label) in ["Slowdowns", "Dev tools", "Docker"].iter().enumerate() {
             self.btn(
                 p,
                 Hit::Diag(Control::Tab(i)),
@@ -95,6 +95,9 @@ impl App {
                 label,
                 tab == i,
             )
+        }
+        if tab == 2 {
+            return self.docker_page(p, x, w);
         }
         let frozen = self.diag.paused;
         for (i, n) in [15, 60].into_iter().enumerate() {
