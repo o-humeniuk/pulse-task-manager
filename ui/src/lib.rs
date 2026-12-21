@@ -177,7 +177,11 @@ impl App {
             rx,
             latest,
             theme: Theme::Dark,
-            page: 0,
+            page: if std::env::args().any(|s| s == "--dev") {
+                4
+            } else {
+                0
+            },
             view: View::default(),
             s: Sample::default(),
             hist: History::default(),
@@ -425,6 +429,7 @@ impl App {
         let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
         match k {
             VK_D if ctrl => {
+                self.control(Control::Tab(0));
                 self.page = 4;
                 self.ins = None;
                 self.focus = false;
