@@ -1,8 +1,9 @@
 use super::*;
-const NAV: [(&str, usize); 4] = [
+const NAV: [(&str, usize); 5] = [
     ("Processes", 0),
     ("Locks & Ports", 2),
     ("Performance", 1),
+    ("Diagnostics", 4),
     ("Settings", 3),
 ];
 impl App {
@@ -62,13 +63,17 @@ impl App {
             let y = if n == 3 {
                 h - 58.
             } else {
-                78. + n as f32 * 46.
+                78. + n.min(3) as f32 * 46.
             };
             let active = self.page == n;
             self.area(p, Hit::Page(n), [10., y, side - 20., 40.], active);
             let ink = if active { c.fg } else { c.sub };
             let (a, b) = (23., y + 12.);
             match n {
+                4 => {
+                    p.path(a, b, &[(0, 3), (5, 8), (0, 13)], ink);
+                    p.path(a, b, &[(8, 13), (17, 13)], ink)
+                }
                 0 => {
                     for i in 0..3 {
                         let d = i as f32 * 6.;
@@ -222,10 +227,11 @@ impl App {
         }
         p.line((side, 62.), (w, 62.), c.edge, 1.);
         match self.page {
-            0 if self.ins.is_some() => self.inspector(p, x, body),
+            0 | 4 if self.ins.is_some() => self.inspector(p, x, body),
             0 => self.processes(p, x, body),
             1 => self.performance(p, x, body),
             2 => self.tools_page(p, x, body),
+            4 => self.diagnostics(p, x, body),
             _ => {
                 p.fill([x, 82., body, 86.], 12., c.panel, true);
                 p.label("Theme", [x + 22., 82., 150., 86.], 16, c.fg);

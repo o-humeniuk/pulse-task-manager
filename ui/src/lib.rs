@@ -1,4 +1,6 @@
+mod diagnostics;
 mod paint;
+use diagnostics::{Control, Diagnostics};
 mod tools;
 use tools::{Tool, Tools};
 mod performance;
@@ -25,6 +27,7 @@ use windows_sys::Win32::{
 };
 #[derive(Clone, Copy, PartialEq)]
 enum Hit {
+    Diag(Control),
     Tool(Tool),
     Page(usize),
     Theme(Theme),
@@ -59,6 +62,7 @@ struct Inspector {
     scroll: usize,
 }
 struct App {
+    diag: Diagnostics,
     tools: Tools,
     theme: Theme,
     page: usize,
@@ -85,6 +89,14 @@ struct App {
 }
 fn demo_sample(n: f64) -> Sample {
     let mut s = Sample {
+        pressure: pressure::Pressure {
+            queue: Some((2. + n.sin()).round()),
+            commit: Some(62. + 4. * n.cos()),
+            pages: Some(46. + 35. * n.sin()),
+            latency: Some(4. + 3. * n.sin()),
+            busy: Some(42. + 28. * n.cos()),
+            handles: Some(83142.),
+        },
         total: 16384. * MIB,
         used: (8000. + 1000. * n.sin()) * MIB,
         cpu: Some(25. + 15. * n.sin()),
@@ -96,7 +108,18 @@ fn demo_sample(n: f64) -> Sample {
         let v = (n + i as f64).sin() + 1.;
         s.processes.push(Process {
             key: Key { pid: i, birth: 1 },
-            name: format!("Studio {:02}.exe", i % 27),
+            threads: 4 + i % 32,
+            name: match i {
+                1 => "rustc.exe".into(),
+                2 => "node.exe".into(),
+                3 => "VmmemWSL".into(),
+                4 => "Code.exe".into(),
+                5 => "postgres.exe".into(),
+                6 => "com.docker.backend.exe".into(),
+                7 => "cargo.exe".into(),
+                8 => "dotnet.exe".into(),
+                _ => format!("Studio {:02}.exe", i % 27),
+            },
             app: i % 4 == 0,
             system: i % 7 == 0,
             eco: i % 3 == 0,
@@ -164,6 +187,7 @@ impl App {
             painter: None,
             scroll_max: 0,
             tools: Tools::default(),
+            diag: Diagnostics::default(),
             archive: Archive::empty(),
             range: 0,
         }
@@ -177,6 +201,7 @@ impl App {
         if let Ok(mut guard) = self.latest.try_lock()
             && let Some(s) = guard.take()
         {
+            self.diag.record(&s, self.page == 4);
             self.hist.push(std::mem::replace(&mut self.s, s));
             changed = true;
         }
@@ -271,7 +296,11 @@ impl App {
         }
         let Some(act) = act else { return };
         match act {
+            Hit::Diag(control) => self.control(control),
             Hit::Page(n) => {
+                if n == 4 {
+                    self.diag.update(&self.s)
+                }
                 self.page = n;
                 self.ins = None;
                 self.view.query.clear();
@@ -288,7 +317,7 @@ impl App {
                 self.ins = None;
                 self.tools.editing = false;
                 self.tools.files = false;
-                if self.page != 2 {
+                if self.page != 2 && self.page != 4 {
                     self.page = 0
                 }
             }
@@ -385,6 +414,15 @@ impl App {
     fn key(&mut self, h: HWND, k: u16) {
         let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
         match k {
+            VK_D if ctrl => {
+                self.page = 4;
+                self.ins = None;
+                self.focus = false;
+                self.run = false;
+                self.view.query.clear();
+                self.view.offset = 0;
+                self.diag.update(&self.s)
+            }
             VK_ESCAPE => {
                 if self.focus {
                     self.run = false;
@@ -406,7 +444,7 @@ impl App {
                 self.ins = None;
                 self.tools.editing = false;
                 self.tools.files = false;
-                if self.page != 2 {
+                if self.page != 2 && self.page != 4 {
                     self.page = 0
                 }
             }
@@ -604,7 +642,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     return true;
                 }
                 WM_MOUSEMOVE | WM_LBUTTONDOWN => {
+                    let old = a.hit();
                     a.mouse = point(l, GetDpiForWindow(h));
+                    if m == WM_MOUSEMOVE && a.page != 1 && old == a.hit() {
+                        return true;
+                    }
                     if m == WM_LBUTTONDOWN {
                         a.click(h)
                     }
