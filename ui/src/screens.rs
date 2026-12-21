@@ -1,5 +1,5 @@
 use super::*;
-const NAV: [(&str, usize); 2] = [("Processes", 0), ("Settings", 3)];
+const NAV: [(&str, usize); 3] = [("Processes", 0), ("Performance", 1), ("Settings", 3)];
 impl App {
     fn area(&mut self, p: &Paint, hit: Hit, r: Rect, active: bool) -> bool {
         self.hits.push((r, hit));
@@ -199,6 +199,7 @@ impl App {
         match self.page {
             0 if self.ins.is_some() => self.inspector(p, x, body),
             0 => self.processes(p, x, body),
+            1 => self.performance(p, x, body),
             _ => {
                 p.fill([x, 82., body, 86.], 12., c.panel, true);
                 p.label("Theme", [x + 22., 82., 150., 86.], 16, c.fg);

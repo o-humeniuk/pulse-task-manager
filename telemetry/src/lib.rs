@@ -51,6 +51,7 @@ pub struct Port {
 }
 #[derive(Default, Clone)]
 pub struct Sample {
+    pub temps: Vec<(String, f64)>,
     pub processes: Vec<Process>,
     pub cpu: Option<f64>,
     pub kernel: Option<f64>,
@@ -369,7 +370,10 @@ fn ratio(v: u64, t: u64) -> Option<f64> {
 impl Sampler {
     pub fn read(&mut self) -> Sample {
         unsafe {
-            let mut s = Sample::default();
+            let mut s = Sample {
+                temps: history::temperatures(),
+                ..Default::default()
+            };
             let gpu = self.counters.fill(&mut s);
             let mut m = MEMORYSTATUSEX {
                 dwLength: size_of::<MEMORYSTATUSEX>() as u32,
@@ -470,4 +474,5 @@ fn ratios() {
     assert_eq!(ratio(100, 99), Some(100.));
 }
 mod actions;
+pub mod history;
 pub use actions::*;

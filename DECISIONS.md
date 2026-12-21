@@ -7,3 +7,4 @@
 - Keep the main process unelevated. Check process identity and critical status before destructive actions. Refuse operations when safety cannot be established.
 - Installed Rustup 1.29.3 with Rust 1.100.1 and Visual Studio Build Tools 17.14.47 with SDK 26100. Verified the component inventory and linked the first release executable. No other packages installed via winget.
 - Group by executable name and show PID members in the inspector. High usage means 10 percent CPU, 20 percent GPU or 512 MiB working set. Process disk I/O reflects all Windows process transfer bytes. Do not infer per-process network rates from system totals.
+- Store system-wide one-minute averages in a fixed ten-day ring beside the executable. No process, device or port identifiers are saved. Live readings include firmware-reported thermal zones where available. Leave gaps when closed and fall back to memory if the file is unavailable.
