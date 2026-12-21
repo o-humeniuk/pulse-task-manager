@@ -9,3 +9,4 @@
 - Locks and Ports merged in #14. Verified successful lock release on the dedicated test window. Added an embedded application icon.
 - Dark icon merged in #15. Opened all four pages plus inspector in a native demo rendering test at normal and minimum sizes. Fixed compact labels and verified clean release shutdown. Began the live stability check.
 - Issue #16 resolved by #17. Release shutdown returned zero. Verified priority, affinity, efficiency toggling, failed tree preflight with a stale identity and child-first termination on isolated test processes. Verified live per-core, disk, network, GPU, VRAM and thermal-zone counter availability.
+- Completed the 10-minute release run with all 41 samples responsive. Private memory stabilized near 123 MiB. Verified software rendering and ten icon sizes. All 12 tests passed. Main CI passed. Publication of the validation branch and tagging are paused for a repository privacy decision.
