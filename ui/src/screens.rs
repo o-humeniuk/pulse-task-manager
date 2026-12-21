@@ -1,0 +1,642 @@
+use super::*;
+const NAV: [(&str, usize); 2] = [("Processes", 0), ("Settings", 3)];
+impl App {
+    fn area(&mut self, p: &Paint, hit: Hit, r: Rect, active: bool) -> bool {
+        self.hits.push((r, hit));
+        let hover = inside(r, self.mouse);
+        if active || hover {
+            p.fill(r, 7., if active { p.c.hover } else { p.c.soft }, false)
+        }
+        hover
+    }
+    pub(super) fn btn(&mut self, p: &mut Paint, hit: Hit, r: Rect, label: &str, active: bool) {
+        let hovered = self.area(p, hit, r, active);
+        p.center(
+            label,
+            r,
+            -13,
+            if hovered || active { p.c.fg } else { p.c.sub },
+        )
+    }
+    pub(super) fn screen(&mut self, p: &mut Paint) {
+        let c = p.c;
+        let w = p.w;
+        let h = p.h;
+        let side = if w < 1060. { 158. } else { 184. };
+        let x = side + 20.;
+        let body = w - x - 20.;
+        p.fill([0., 0., side, h], 0., c.panel, false);
+        p.line((side, 0.), (side, h), c.edge, 1.);
+        p.path(
+            20.,
+            21.,
+            &[
+                (0, 10),
+                (5, 10),
+                (9, 1),
+                (14, 19),
+                (18, 7),
+                (21, 10),
+                (26, 10),
+            ],
+            c.fg,
+        );
+        p.label(
+            if self.demo { "Pulse • Demo" } else { "Pulse" },
+            [56., 10., side - 60., 42.],
+            18,
+            c.fg,
+        );
+        for &(title, n) in &NAV {
+            let y = if n == 3 {
+                h - 58.
+            } else {
+                78. + n as f32 * 46.
+            };
+            let active = self.page == n;
+            self.area(p, Hit::Page(n), [10., y, side - 20., 40.], active);
+            let ink = if active { c.fg } else { c.sub };
+            let (a, b) = (23., y + 12.);
+            match n {
+                0 => {
+                    for i in 0..3 {
+                        let d = i as f32 * 6.;
+                        p.line((a, b + d), (a + 3., b + d), ink, 1.7);
+                        p.line((a + 6., b + d), (a + 17., b + d), ink, 1.5)
+                    }
+                }
+                1 => p.path(
+                    a,
+                    b,
+                    &[
+                        (0, 15),
+                        (0, 0),
+                        (0, 15),
+                        (17, 15),
+                        (0, 15),
+                        (5, 7),
+                        (9, 10),
+                        (16, 1),
+                    ],
+                    ink,
+                ),
+                2 => {
+                    p.path(
+                        a,
+                        b,
+                        &[(3, 7), (3, 4), (5, 1), (11, 1), (13, 4), (13, 7)],
+                        ink,
+                    );
+                    p.path(a, b, &[(1, 7), (15, 7), (15, 16), (1, 16), (1, 7)], ink)
+                }
+                _ => {
+                    for i in 0..3 {
+                        let d = i as f32 * 6.;
+                        let l = if i == 1 { 12. } else { 5. };
+                        p.line((a, b + d), (a + 17., b + d), ink, 1.3);
+                        p.fill([a + l - 2., b + d - 2.5, 4., 5.], 1., ink, false)
+                    }
+                }
+            }
+            p.label(title, [49., y, side - 59., 40.], -14, ink);
+        }
+        p.label(
+            NAV.iter().find(|v| v.1 == self.page).unwrap().0,
+            [x, 9., 153., 44.],
+            20,
+            c.fg,
+        );
+        let search = w - 478.;
+        let space = search - x - 148.;
+        if space > 115. {
+            let line = if space > 202. {
+                format!(
+                    "CPU {}   RAM {}",
+                    percent(self.s.cpu),
+                    percent(usage(&self.s))
+                )
+            } else {
+                format!("{} / {}", percent(self.s.cpu), percent(usage(&self.s)))
+            };
+            p.num(&line, [x + 142., 10., space - 8., 42.], 13, c.sub)
+        }
+        let sr = [search, 15., 168., 33.];
+        p.fill(sr, 8., c.panel, true);
+        self.hits.push((sr, Hit::Search));
+        p.path(
+            search + 12.,
+            24.,
+            &[
+                (5, 0),
+                (9, 1),
+                (11, 5),
+                (9, 9),
+                (5, 11),
+                (1, 9),
+                (0, 5),
+                (1, 1),
+                (5, 0),
+                (9, 1),
+                (11, 5),
+                (9, 9),
+                (15, 15),
+            ],
+            c.sub,
+        );
+        let q = &self.view.query;
+        let content = if self.focus && !self.run {
+            format!("{q}│")
+        } else if q.is_empty() {
+            "Search   Ctrl+K".into()
+        } else {
+            q.clone()
+        };
+        p.label(
+            &content,
+            [search + 34., 15., 110., 33.],
+            13,
+            if self.focus { c.fg } else { c.sub },
+        );
+        if !q.is_empty() {
+            self.btn(p, Hit::Clear, [search + 143., 18., 22., 26.], "×", false)
+        }
+        let r = [w - 300., 15., 126., 33.];
+        p.fill(r, 8., c.panel, true);
+        self.area(p, Hit::Run, r, false);
+        p.center("+  Run New Task", r, -13, c.fg);
+        for (i, hit) in [Hit::Pin, Hit::Min, Hit::Max, Hit::Close]
+            .into_iter()
+            .enumerate()
+        {
+            let a = w - 166. + i as f32 * 41.;
+            let hover = self.area(p, hit, [a, 11., 38., 40.], i == 0 && self.pin);
+            let ink = if i == 3 && hover { c.red } else { c.fg };
+            let pts: &[(i8, i8)] = match i {
+                0 => &[
+                    (2, 0),
+                    (12, 0),
+                    (10, 1),
+                    (10, 7),
+                    (13, 10),
+                    (1, 10),
+                    (4, 7),
+                    (4, 1),
+                    (2, 0),
+                ],
+                1 => &[(1, 8), (13, 8)],
+                2 => &[(2, 2), (13, 2), (13, 13), (2, 13), (2, 2)],
+                _ => &[(2, 2), (13, 13)],
+            };
+            p.path(a + 12., 24., pts, ink);
+            if i == 0 {
+                p.path(a + 12., 24., &[(7, 10), (7, 16)], ink)
+            }
+            if i == 3 {
+                p.path(a + 12., 24., &[(13, 2), (2, 13)], ink)
+            }
+        }
+        p.line((side, 62.), (w, 62.), c.edge, 1.);
+        match self.page {
+            0 if self.ins.is_some() => self.inspector(p, x, body),
+            0 => self.processes(p, x, body),
+            _ => {
+                p.fill([x, 82., body, 86.], 12., c.panel, true);
+                p.label("Theme", [x + 22., 82., 150., 86.], 16, c.fg);
+                for (j, t) in [Theme::Dark, Theme::Light].into_iter().enumerate() {
+                    self.btn(
+                        p,
+                        Hit::Theme(t),
+                        [x + body - 216. + j as f32 * 98., 107., 90., 36.],
+                        if j == 0 { "Dark" } else { "Light" },
+                        t == self.theme,
+                    )
+                }
+            }
+        }
+        if self.run {
+            let r = [w - 478., 62., 424., 110.];
+            p.fill(r, 12., c.panel, true);
+            p.label(
+                "Application name or path    ·    Enter to launch",
+                [r[0] + 16., 71., 400., 32.],
+                -14,
+                c.fg,
+            );
+            p.fill([r[0] + 16., 112., 390., 38.], 6., c.bg, true);
+            p.label(
+                &format!("{}│", self.input),
+                [r[0] + 25., 112., 372., 38.],
+                14,
+                c.fg,
+            );
+            self.hits.retain(|(b, _)| b[1] < 62.);
+        }
+        if Instant::now() < self.until {
+            let r = [x + 12., h - 68., body - 24., 46.];
+            p.fill(r, 10., c.fg, false);
+            p.center(&self.notice, r, 14, c.bg)
+        }
+    }
+    fn processes(&mut self, p: &mut Paint, x: f32, w: f32) {
+        let c = p.c;
+        let cw = (w - 36.) / 4.;
+        for (j, title) in ["CPU", "Memory", "Disk", "Network"].iter().enumerate() {
+            let f = |s: &Sample| match j {
+                0 => s.cpu,
+                1 => usage(s),
+                2 => s.disk,
+                _ => s.net,
+            };
+            let val = f(&self.s);
+            let txt = if j <= 1 {
+                percent(val)
+            } else {
+                bytes(val, true)
+            };
+            let a = x + (cw + 12.) * j as f32;
+            p.fill([a, 82., cw, 122.], 12., c.panel, true);
+            p.label(title, [a + 15., 91., cw - 30., 24.], -13, c.sub);
+            let ink = if j < 2 && val >= Some(85.) {
+                c.warn
+            } else {
+                c.fg
+            };
+            p.num(
+                &txt,
+                [
+                    a + 12.,
+                    113.,
+                    (txt.chars().count() as f32 * 13.45 + 2.).min(cw - 22.),
+                    34.,
+                ],
+                24,
+                ink,
+            );
+            let hist: Vec<_> = self
+                .hist
+                .0
+                .iter()
+                .chain([&self.s])
+                .rev()
+                .take(60)
+                .map(f)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            let max = if j <= 1 {
+                100.
+            } else {
+                hist.iter().flatten().copied().fold(1., f64::max)
+            };
+            p.chart([a + 15., 154., cw - 30., 36.], &hist, max, ink);
+        }
+        let mut at = x;
+        for (i, label) in FILTERS.iter().enumerate() {
+            let width = [46., 58., 103., 74., 97.][i];
+            self.btn(
+                p,
+                Hit::Filter(i),
+                [at, 222., width, 33.],
+                label,
+                i == self.view.filter,
+            );
+            at += width + 3.;
+        }
+        for (j, label) in ["Simple", "Pro"].iter().enumerate() {
+            self.btn(
+                p,
+                Hit::Mode(j == 1),
+                [x + w - 141. + j as f32 * 72., 222., 69., 33.],
+                label,
+                (j == 1) == self.view.pro,
+            )
+        }
+        let rows = self.view.rows(&self.s.processes);
+        let y = 272.;
+        let top = y + 40.;
+        let n = ((p.h - top - 45.) / 38.).max(1.) as usize;
+        let widths = if w >= 860. {
+            [w - 584., 108., 75., 75., 112., 108., 106.]
+        } else {
+            [w - 523., 94., 65., 65., 99., 100., 100.]
+        };
+        p.fill([x, y, w, p.h - y - 42.], 12., c.panel, true);
+        let mut left = x;
+        for (i, &width) in widths.iter().enumerate() {
+            let r = [left + 3., y + 4., width - 6., 32.];
+            self.area(p, Hit::Sort(i), r, false);
+            let arrow = if self.view.col != i {
+                ""
+            } else if self.view.reverse {
+                " ↓"
+            } else {
+                " ↑"
+            };
+            let text = format!("{}{arrow}", COLUMNS[i]);
+            if i < 2 {
+                p.label(&text, [left + 14., y, width - 14., 40.], -12, c.sub)
+            } else {
+                p.num(&text, [left, y, width - 12., 40.], 13, c.sub)
+            }
+            left += width;
+        }
+        self.scroll_max = rows.len().saturating_sub(n);
+        self.view.offset = self.view.offset.min(self.scroll_max);
+        for (j, r) in rows.iter().skip(self.view.offset).take(n).enumerate() {
+            let y = top + 38. * j as f32;
+            let t = &r.p;
+            p.line((x + 1., y), (x + w - 1., y), c.edge, 0.7);
+            self.area(p, Hit::Row(t.key), [x + 4., y + 2., w - 8., 34.], false);
+            let depth = r.depth.min(5) as f32 * 11.;
+            let start = x + 14. + depth;
+            if r.depth > 0 {
+                p.path(start - 9., y + 11., &[(0, 0), (0, 9), (6, 9)], c.sub)
+            }
+            let initials = t
+                .name
+                .chars()
+                .next()
+                .unwrap_or(' ')
+                .to_uppercase()
+                .to_string();
+            p.fill([start, y + 7., 24., 24.], 6., c.hover, false);
+            p.center(&initials, [start, y + 7., 24., 24.], -12, c.fg);
+            let suffix = if self.view.pro {
+                format!("{}", t.key.pid)
+            } else if r.members.len() > 1 {
+                format!("×{}", r.members.len())
+            } else {
+                String::new()
+            };
+            let sw = if suffix.is_empty() { 0. } else { 52. };
+            p.label(
+                &t.name,
+                [start + 34., y, widths[0] - 52. - depth - sw, 38.],
+                14,
+                c.fg,
+            );
+            p.num(&suffix, [x + widths[0] - sw - 3., y, sw, 38.], 12, c.sub);
+            let mut a = x + widths[0];
+            p.label(
+                status(t),
+                [a + 14., y, widths[1] - 10., 38.],
+                12,
+                if t.eco { c.eco } else { c.sub },
+            );
+            a += widths[1];
+            for (i, text) in [
+                percent(t.cpu),
+                percent(t.gpu),
+                bytes(t.memory, false),
+                bytes(t.disk, true),
+                bytes(t.net, true),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let dw = widths[i + 2];
+                let ink = if text == "—" {
+                    c.sub
+                } else if i == 0 && t.cpu >= Some(20.) {
+                    c.warn
+                } else {
+                    c.fg
+                };
+                p.num(text, [a, y, dw - 12., 38.], 13, ink);
+                a += dw;
+            }
+        }
+        if rows.is_empty() {
+            p.center(
+                if self.s.processes.is_empty() {
+                    "Sampling…"
+                } else {
+                    "No matching processes"
+                },
+                [x, top, w, 100.],
+                14,
+                c.sub,
+            )
+        }
+        self.bar(p, x + w, top, n, rows.len(), self.view.offset);
+        p.label(
+            &format!(
+                "{} {}    ·    Select a row to inspect",
+                rows.len(),
+                if self.view.pro { "processes" } else { "groups" }
+            ),
+            [x + 3., p.h - 39., 320., 34.],
+            12,
+            c.sub,
+        );
+        p.num(
+            "Disk I/O includes all I/O  ·  Network: Not available",
+            [x + 300., p.h - 39., w - 302., 34.],
+            12,
+            c.sub,
+        )
+    }
+    pub(super) fn bar(&self, p: &Paint, right: f32, top: f32, n: usize, len: usize, offset: usize) {
+        if len > n {
+            let h = p.h - top - 48.;
+            let size = (h * n as f32 / len as f32).max(20.);
+            p.fill(
+                [
+                    right - 6.,
+                    top + (h - size) * offset as f32 / (len - n) as f32,
+                    3.,
+                    size,
+                ],
+                1.5,
+                p.c.sub,
+                false,
+            )
+        }
+    }
+
+    fn inspector(&mut self, p: &mut Paint, x: f32, w: f32) {
+        let c = p.c;
+        let mut ins = self.ins.take().unwrap();
+        self.btn(p, Hit::Back, [x, 81., 85., 32.], "‹   Back", true);
+        let key = ins.key;
+        let current = self.s.processes.iter().find(|r| r.key == key).cloned();
+        let Some(t) = current else {
+            p.center("Process has exited", [x, 150., w, 120.], 18, c.sub);
+            self.ins = Some(ins);
+            return;
+        };
+        p.label(
+            &format!("{}   ·   PID {}", t.name, key.pid),
+            [x + 102., 78., w - 105., 38.],
+            18,
+            c.fg,
+        );
+        let left = w - 294.;
+        p.fill([x, 134., left, p.h - 156.], 12., c.panel, true);
+        let tabs = ["Threads", "Modules", "Ports", "Group"];
+        for (i, title) in tabs.iter().enumerate() {
+            self.btn(
+                p,
+                Hit::Tab(i),
+                [
+                    x + 12. + (left - 24.) * i as f32 / 4.,
+                    146.,
+                    (left - 24.) / 4.,
+                    34.,
+                ],
+                title,
+                i == ins.tab,
+            )
+        }
+        let d = &ins.details;
+        let mut group = vec![];
+        let lines = match ins.tab {
+            0 => d.threads.clone(),
+            1 => d.modules.clone(),
+            2 => self
+                .s
+                .ports
+                .iter()
+                .filter(|v| v.pid == key.pid)
+                .map(|v| format!("{}   {}:{}    {}", v.protocol, v.address, v.number, v.state))
+                .collect(),
+            _ => self
+                .s
+                .processes
+                .iter()
+                .filter(|v| v.name.eq_ignore_ascii_case(&t.name))
+                .map(|v| {
+                    group.push(v.key);
+                    format!(
+                        "{}     PID {}     {}",
+                        v.name,
+                        v.key.pid,
+                        bytes(v.memory, false)
+                    )
+                })
+                .collect(),
+        };
+        let n = ((p.h - 224.) / 32.) as usize;
+        self.scroll_max = lines.len().saturating_sub(n);
+        ins.scroll = ins.scroll.min(self.scroll_max);
+        for (j, s) in lines.iter().enumerate().skip(ins.scroll).take(n) {
+            let r = [
+                x + 16.,
+                193. + 32. * (j - ins.scroll) as f32,
+                left - 32.,
+                32.,
+            ];
+            if let Some(&k) = group.get(j) {
+                self.area(p, Hit::Member(k), r, k == key);
+            }
+            p.label(s, [r[0] + 5., r[1], r[2] - 10., 32.], 14, c.fg)
+        }
+        if lines.is_empty() {
+            p.center(
+                if ins.tab == 2 && self.s.ports_ok {
+                    "No open ports"
+                } else {
+                    "Not available"
+                },
+                [x, 200., left, 80.],
+                14,
+                c.sub,
+            )
+        }
+        self.bar(p, x + left, 192., n, lines.len(), ins.scroll);
+        let a = x + left + 16.;
+        p.fill([a, 134., 278., p.h - 156.], 12., c.panel, true);
+        let a = a + 16.;
+        p.label(
+            &format!(
+                "Priority   ·   {}",
+                if d.priority.is_empty() {
+                    "Not available"
+                } else {
+                    &d.priority
+                }
+            ),
+            [a, 144., 245., 30.],
+            -14,
+            c.fg,
+        );
+        for (i, (label, v)) in [
+            ("Idle", IDLE_PRIORITY_CLASS),
+            ("Below normal", BELOW_NORMAL_PRIORITY_CLASS),
+            ("Normal", NORMAL_PRIORITY_CLASS),
+            ("Above normal", ABOVE_NORMAL_PRIORITY_CLASS),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.btn(
+                p,
+                Hit::Action(Action::Priority(v), false),
+                [
+                    a + (i % 2) as f32 * 124.,
+                    179. + (i / 2) as f32 * 33.,
+                    121.,
+                    31.,
+                ],
+                label,
+                d.priority == label,
+            )
+        }
+        p.label(
+            &format!("CPU affinity   ·   {} cores", d.affinity.count_ones()),
+            [a, 249., 244., 31.],
+            -14,
+            c.fg,
+        );
+        if d.system_mask > 0 {
+            let one = 1usize << d.system_mask.trailing_zeros();
+            let half = (0..usize::BITS)
+                .filter(|i| d.system_mask & (1usize << i) != 0)
+                .take((d.system_mask.count_ones() as usize).div_ceil(2))
+                .fold(0, |m, i| m | (1usize << i));
+            for (j, (label, v)) in [("One", one), ("Half", half), ("All", d.system_mask)]
+                .into_iter()
+                .enumerate()
+            {
+                self.btn(
+                    p,
+                    Hit::Action(Action::Affinity(v), false),
+                    [a + j as f32 * 82., 284., 79., 32.],
+                    label,
+                    d.affinity == v,
+                )
+            }
+        } else {
+            p.label("Not available", [a, 284., 240., 32.], 13, c.sub)
+        }
+        let r = [a, 333., 246., 36.];
+        self.area(p, Hit::Action(Action::Efficiency(!t.eco), false), r, true);
+        p.center(
+            if t.eco {
+                "Efficiency mode   ·   On"
+            } else {
+                "Efficiency mode   ·   Off"
+            },
+            r,
+            -14,
+            if t.eco { c.eco } else { c.fg },
+        );
+        for i in 0..2 {
+            let r = [a, p.h - 123. + i as f32 * 43., 246., 36.];
+            p.fill(r, 7., c.panel, true);
+            self.area(p, Hit::Action(Action::End, i == 1), r, false);
+            p.center(
+                if i == 0 {
+                    "End process"
+                } else {
+                    "End process tree"
+                },
+                r,
+                -14,
+                c.red,
+            )
+        }
+        self.ins = Some(ins);
+    }
+}

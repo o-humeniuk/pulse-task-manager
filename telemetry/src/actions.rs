@@ -67,7 +67,7 @@ pub enum Action {
     Affinity(usize),
     Efficiency(bool),
 }
-fn checked(key: Key, rights: u32) -> Result<Handle, String> {
+pub(super) fn checked(key: Key, rights: u32) -> Result<Handle, String> {
     unsafe {
         let pid = key.pid;
         let mut session = 0;

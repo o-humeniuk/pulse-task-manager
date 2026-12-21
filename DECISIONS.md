@@ -6,3 +6,4 @@
 - Target x64 Windows 11. Use one-second sampling and retain 60 points. Use dark theme initially and allow an in-memory theme switch. Avoid registry writes.
 - Keep the main process unelevated. Check process identity and critical status before destructive actions. Refuse operations when safety cannot be established.
 - Installed Rustup 1.29.3 with Rust 1.100.1 and Visual Studio Build Tools 17.14.47 with SDK 26100. Verified the component inventory and linked the first release executable. No other packages installed via winget.
+- Group by executable name and show PID members in the inspector. High usage means 10 percent CPU, 20 percent GPU or 512 MiB working set. Process disk I/O reflects all Windows process transfer bytes. Do not infer per-process network rates from system totals.
