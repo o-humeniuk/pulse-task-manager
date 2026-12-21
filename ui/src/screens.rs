@@ -1,7 +1,12 @@
 use super::*;
-const NAV: [(&str, usize); 3] = [("Processes", 0), ("Performance", 1), ("Settings", 3)];
+const NAV: [(&str, usize); 4] = [
+    ("Processes", 0),
+    ("Locks & Ports", 2),
+    ("Performance", 1),
+    ("Settings", 3),
+];
 impl App {
-    fn area(&mut self, p: &Paint, hit: Hit, r: Rect, active: bool) -> bool {
+    pub(super) fn area(&mut self, p: &Paint, hit: Hit, r: Rect, active: bool) -> bool {
         self.hits.push((r, hit));
         let hover = inside(r, self.mouse);
         if active || hover {
@@ -144,7 +149,7 @@ impl App {
             c.sub,
         );
         let q = &self.view.query;
-        let content = if self.focus && !self.run {
+        let content = if self.focus && !self.run && !self.tools.editing {
             format!("{q}│")
         } else if q.is_empty() {
             "Search   Ctrl+K".into()
@@ -200,6 +205,7 @@ impl App {
             0 if self.ins.is_some() => self.inspector(p, x, body),
             0 => self.processes(p, x, body),
             1 => self.performance(p, x, body),
+            2 => self.tools_page(p, x, body),
             _ => {
                 p.fill([x, 82., body, 86.], 12., c.panel, true);
                 p.label("Theme", [x + 22., 82., 150., 86.], 16, c.fg);

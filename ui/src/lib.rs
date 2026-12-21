@@ -1,4 +1,6 @@
 mod paint;
+mod tools;
+use tools::{Tool, Tools};
 mod performance;
 use telemetry::history::Archive;
 mod screens;
@@ -23,6 +25,7 @@ use windows_sys::Win32::{
 };
 #[derive(Clone, Copy, PartialEq)]
 enum Hit {
+    Tool(Tool),
     Page(usize),
     Theme(Theme),
     Search,
@@ -43,6 +46,7 @@ enum Hit {
     Range(usize),
 }
 enum Event {
+    Found(String, Result<Vec<(Key, String)>, String>),
     Details(Key, Details),
     Notice(String),
     Archive(Box<Archive>),
@@ -55,6 +59,7 @@ struct Inspector {
     scroll: usize,
 }
 struct App {
+    tools: Tools,
     theme: Theme,
     page: usize,
     view: View,
@@ -158,6 +163,7 @@ impl App {
             until: Instant::now(),
             painter: None,
             scroll_max: 0,
+            tools: Tools::default(),
             archive: Archive::empty(),
             range: 0,
         }
@@ -185,6 +191,7 @@ impl App {
                 }
                 Event::Notice(m) => self.show(m),
                 Event::Archive(a) => self.archive = *a,
+                Event::Found(path, result) => self.found(path, result),
             }
             changed = true;
         }
@@ -257,6 +264,7 @@ impl App {
     }
     fn click(&mut self, h: HWND) {
         let act = self.hit();
+        self.tools.editing = false;
         self.focus = false;
         if act != Some(Hit::Run) {
             self.run = false
@@ -270,6 +278,7 @@ impl App {
                 self.view.offset = 0;
             }
             Hit::Theme(t) => self.theme = t,
+            Hit::Tool(tool) => self.tool(h, tool),
             Hit::Range(n) => {
                 self.range = n;
                 self.view.offset = 0;
@@ -277,6 +286,8 @@ impl App {
             Hit::Search => {
                 self.focus = true;
                 self.ins = None;
+                self.tools.editing = false;
+                self.tools.files = false;
                 if self.page != 2 {
                     self.page = 0
                 }
@@ -383,11 +394,18 @@ impl App {
                 }
             }
             VK_RETURN if self.run => self.launch(),
+            VK_RETURN if self.focus && self.tools.editing => {
+                self.focus = false;
+                self.tools.editing = false;
+                self.tool(h, Tool::Scan)
+            }
             VK_RETURN => self.focus = false,
             VK_K if ctrl => {
                 self.focus = true;
                 self.run = false;
                 self.ins = None;
+                self.tools.editing = false;
+                self.tools.files = false;
                 if self.page != 2 {
                     self.page = 0
                 }
@@ -410,6 +428,9 @@ impl App {
         }
     }
     fn edit(&mut self) -> &mut String {
+        if self.tools.editing {
+            return self.path_input();
+        }
         if self.run {
             &mut self.input
         } else {
