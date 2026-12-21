@@ -102,6 +102,23 @@ fn exercise_actions(sampler: &mut Sampler) {
     assert!(key.birth > 0);
     let details = inspect(key);
     assert!(!details.threads.is_empty() && !details.modules.is_empty());
+    assert!(details.affinity != 0);
+    let one = 1usize << details.affinity.trailing_zeros();
+    apply(&[key], Action::Affinity(one)).expect("limit fixture affinity");
+    assert_eq!(inspect(key).affinity, one);
+    apply(&[key], Action::Affinity(details.affinity)).expect("restore fixture affinity");
+    assert_eq!(inspect(key).affinity, details.affinity);
+    apply(
+        &[key],
+        Action::Priority(windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS),
+    )
+    .expect("lower fixture priority");
+    assert_eq!(inspect(key).priority, "Below normal");
+    apply(&[key], Action::Efficiency(true)).expect("enable fixture efficiency");
+    assert!(row(&sampler.read(), key.pid).eco);
+    apply(&[key], Action::Efficiency(false)).expect("disable fixture efficiency");
+    assert!(!row(&sampler.read(), key.pid).eco);
+    println!("Affinity, priority and efficiency changes verified on disposable child");
     let stale = Key {
         birth: key.birth + 1,
         ..key
@@ -121,7 +138,71 @@ fn exercise_actions(sampler: &mut Sampler) {
     println!("Inspector, stale identity rejection and child termination passed");
 }
 
+fn fixture_parent() {
+    let grandchild = Disposable(
+        Command::new(std::env::current_exe().unwrap())
+            .arg("--disposable")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn grandchild"),
+    );
+    println!("{}", grandchild.0.id());
+    thread::sleep(Duration::from_secs(30));
+}
+fn exercise_tree(sampler: &mut Sampler) {
+    use std::io::{BufRead, BufReader};
+    let mut parent = Disposable(
+        Command::new(std::env::current_exe().unwrap())
+            .arg("--fixture-parent")
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn fixture parent"),
+    );
+    let mut pid_line = String::new();
+    BufReader::new(parent.0.stdout.take().unwrap())
+        .read_line(&mut pid_line)
+        .expect("read fixture child PID");
+    let child_pid = pid_line.trim().parse::<u32>().expect("fixture child PID");
+    let snap = sampler.read();
+    let root = row(&snap, parent.0.id());
+    let child = row(&snap, child_pid);
+    assert_eq!(root.parent, process::id());
+    assert_eq!(child.parent, root.key.pid);
+    assert!(child.key.birth >= root.key.birth);
+    assert_ne!(child.key.pid, root.key.pid);
+    let targets = [root.key, child.key];
+    // A rejected descendant must leave both fixtures alive.
+    let stale = Key {
+        birth: child.key.birth + 1,
+        ..child.key
+    };
+    assert!(apply(&[root.key, stale], Action::End).is_err());
+    let live = sampler.read();
+    assert!(
+        targets
+            .iter()
+            .all(|k| live.processes.iter().any(|p| p.key == *k))
+    );
+    apply(&targets, Action::End).expect("end the two fixtures");
+    let start = Instant::now();
+    while sampler
+        .read()
+        .processes
+        .iter()
+        .any(|p| targets.contains(&p.key))
+    {
+        assert!(
+            start.elapsed() < Duration::from_secs(6),
+            "test tree survived"
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
+    println!("Tree preflight and child-first termination passed");
+}
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--fixture-parent") {
+        return fixture_parent();
+    }
     if std::env::args().nth(1).as_deref() == Some("--disposable") {
         thread::sleep(Duration::from_secs(30));
         return;
@@ -166,4 +247,5 @@ fn main() {
     black_box(&buffer);
     drop(listener);
     exercise_actions(&mut sampler);
+    exercise_tree(&mut sampler);
 }
