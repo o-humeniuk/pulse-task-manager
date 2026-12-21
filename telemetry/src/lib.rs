@@ -476,6 +476,7 @@ fn ratios() {
     assert_eq!(ratio(100, 99), Some(100.));
 }
 mod actions;
+pub mod docker;
 pub mod history;
 pub mod pressure;
 pub use actions::*;
