@@ -9,3 +9,4 @@
 - Group by executable name and show PID members in the inspector. High usage means 10 percent CPU, 20 percent GPU or 512 MiB working set. Process disk I/O reflects all Windows process transfer bytes. Do not infer per-process network rates from system totals.
 - Store system-wide one-minute averages in a fixed ten-day ring beside the executable. No process, device or port identifiers are saved. Live readings include firmware-reported thermal zones where available. Leave gaps when closed and fall back to memory if the file is unavailable.
 - Release lock requests a normal close of the selected application after rechecking file ownership. Forced termination requires another explicit action. Avoid remote handle closure and automatically closing unrelated applications. Port export creates a new CSV beside Pulse.
+- Use a charcoal rounded tile with a white-to-mint waveform. Generate the icon resource at build time with Rust.

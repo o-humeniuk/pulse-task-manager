@@ -645,6 +645,7 @@ pub fn run() {
         let name = wide("PulseWindow");
         let class = WNDCLASSW {
             hInstance: instance,
+            hIcon: LoadIconW(instance, std::ptr::without_provenance::<u16>(1)),
             lpszClassName: name.as_ptr(),
             lpfnWndProc: Some(proc),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
