@@ -1,4 +1,6 @@
 mod paint;
+mod performance;
+use telemetry::history::Archive;
 mod screens;
 use paint::*;
 use state::*;
@@ -38,10 +40,12 @@ enum Hit {
     Action(Action, bool),
     Member(Key),
     Clear,
+    Range(usize),
 }
 enum Event {
     Details(Key, Details),
     Notice(String),
+    Archive(Box<Archive>),
 }
 #[derive(Default)]
 struct Inspector {
@@ -71,6 +75,8 @@ struct App {
     latest: Arc<Mutex<Option<Sample>>>,
     painter: Option<Paint>,
     scroll_max: usize,
+    archive: Archive,
+    range: usize,
 }
 fn demo_sample(n: f64) -> Sample {
     let mut s = Sample {
@@ -105,9 +111,14 @@ impl App {
         let (tx, rx) = mpsc::channel();
         let latest = Arc::new(Mutex::new(None));
         let slot = latest.clone();
+        let archive_tx = tx.clone();
         thread::spawn(move || {
             let mut sampler = (!demo).then(Sampler::default);
             let start = Instant::now();
+            let mut archive = (!demo).then(Archive::default);
+            if let Some(a) = &archive {
+                let _ = archive_tx.send(Event::Archive(Box::new(a.clone())));
+            }
             loop {
                 let t = Instant::now();
                 let s = if let Some(x) = &mut sampler {
@@ -115,6 +126,11 @@ impl App {
                 } else {
                     demo_sample(start.elapsed().as_secs_f64())
                 };
+                if let Some(a) = &mut archive
+                    && a.record(&s)
+                {
+                    let _ = archive_tx.send(Event::Archive(Box::new(a.clone())));
+                }
                 if let Ok(mut val) = slot.lock() {
                     *val = Some(s)
                 }
@@ -142,6 +158,8 @@ impl App {
             until: Instant::now(),
             painter: None,
             scroll_max: 0,
+            archive: Archive::empty(),
+            range: 0,
         }
     }
     fn show(&mut self, message: impl Into<String>) {
@@ -166,6 +184,7 @@ impl App {
                     }
                 }
                 Event::Notice(m) => self.show(m),
+                Event::Archive(a) => self.archive = *a,
             }
             changed = true;
         }
@@ -251,6 +270,10 @@ impl App {
                 self.view.offset = 0;
             }
             Hit::Theme(t) => self.theme = t,
+            Hit::Range(n) => {
+                self.range = n;
+                self.view.offset = 0;
+            }
             Hit::Search => {
                 self.focus = true;
                 self.ins = None;
