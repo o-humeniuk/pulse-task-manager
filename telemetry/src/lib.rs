@@ -480,5 +480,6 @@ pub mod docker;
 pub mod endpoint;
 pub mod history;
 pub mod pressure;
+pub mod wsl;
 pub use actions::*;
 pub mod locks;

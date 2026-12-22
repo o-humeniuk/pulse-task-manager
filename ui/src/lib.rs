@@ -1,4 +1,6 @@
 mod containers;
+mod linux;
+use linux::Linux;
 mod diagnostics;
 mod paint;
 use containers::Containers;
@@ -29,6 +31,7 @@ use windows_sys::Win32::{
 };
 #[derive(Clone, Copy, PartialEq)]
 enum Hit {
+    ListWsl,
     RefreshInspector,
     ToggleDiagnostics,
     Snapshot,
@@ -55,6 +58,7 @@ enum Hit {
     Range(usize),
 }
 enum Event {
+    Wsl(Result<Vec<String>, String>),
     PortResult(Result<String, String>),
     Docker(Result<Vec<docker::Container>, String>),
     Found(String, Result<Vec<(Key, String)>, String>),
@@ -70,6 +74,7 @@ struct Inspector {
     scroll: usize,
 }
 struct App {
+    linux: Linux,
     containers: Containers,
     diag: Diagnostics,
     tools: Tools,
@@ -118,8 +123,29 @@ fn demo_sample(n: f64) -> Sample {
     };
     for i in 1..90 {
         let v = (n + i as f64).sin() + 1.;
+        if i <= 6 {
+            s.ports.push(Port {
+                pid: i + 100,
+                protocol: if i == 3 { "UDP" } else { "TCP" }.into(),
+                number: [5173, 3000, 5353, 8080, 5432, 443][i as usize - 1],
+                address: if i == 5 {
+                    "::1"
+                } else if i == 3 {
+                    "0.0.0.0"
+                } else {
+                    "127.0.0.1"
+                }
+                .into(),
+                state: if i == 3 { "Bound" } else { "Listen" }.into(),
+                remote: String::new(),
+            });
+            s.ports_ok = true
+        }
         s.processes.push(Process {
-            key: Key { pid: i, birth: 1 },
+            key: Key {
+                pid: i + 100,
+                birth: 1,
+            },
             threads: 4 + i % 32,
             name: match i {
                 1 => "rustc.exe".into(),
@@ -207,6 +233,7 @@ impl App {
             scroll_max: 0,
             tools: Tools::default(),
             containers: Containers::default(),
+            linux: Linux::default(),
             diag: Diagnostics::default(),
             archive: Archive::empty(),
             range: 0,
@@ -239,6 +266,11 @@ impl App {
                     self.show(r.unwrap_or_else(|e| e))
                 }
                 Event::Notice(m) => self.show(m),
+                Event::Wsl(result) => {
+                    self.linux.busy = false;
+                    self.linux.at = Some(Instant::now());
+                    self.linux.listed = Some(result)
+                }
                 Event::Archive(a) => self.archive = *a,
                 Event::Found(path, result) => self.found(path, result),
                 Event::Docker(result) => self.containers.receive(result),
@@ -338,6 +370,7 @@ impl App {
         match act {
             Hit::Diag(control) => self.control(control),
             Hit::Snapshot => self.snapshot(),
+            Hit::ListWsl => self.list_linux(),
             Hit::DockerSort(n) => self.docker_sort(n),
             Hit::Page(n) => self.navigate(n),
             Hit::ToggleDiagnostics => self.toggle_diagnostics(),

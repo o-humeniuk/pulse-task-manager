@@ -165,7 +165,7 @@ impl Drop for StatsChild {
 }
 
 impl StatsChild {
-    fn collect(&mut self, start: Instant) -> Result<Vec<Container>, String> {
+    fn collect(&mut self, start: Instant) -> Result<Vec<u8>, String> {
         let mut pipe = self.0.stdout.take().ok_or(UNAVAILABLE)?;
         let mut bytes = Vec::new();
         let mut chunk = [0u8; 8192];
@@ -184,7 +184,7 @@ impl StatsChild {
                 bytes.extend_from_slice(&chunk[..n]);
             } else if let Some(exit) = status {
                 return if exit.success() {
-                    parse(&bytes)
+                    Ok(bytes)
                 } else {
                     Err(UNAVAILABLE.into())
                 };
@@ -215,24 +215,30 @@ pub fn snapshot() -> Result<Vec<Container>, String> {
     if n == 0 || n >= windows.len() {
         return Err(UNAVAILABLE.into());
     }
+    let bytes = run_local(
+        Command::new(&cli)
+            .current_dir(bin)
+            .env_clear()
+            .env("SystemRoot", OsString::from_wide(&windows[..n]))
+            .env("OTEL_SDK_DISABLED", "true")
+            .env("DOCKER_CLI_HINTS", "false")
+            .arg("--config")
+            .arg(empty_config)
+            .args([
+                "--host",
+                ENGINE,
+                "stats",
+                "--no-stream",
+                "--no-trunc",
+                "--format",
+                FORMAT,
+            ]),
+    )?;
+    parse(&bytes)
+}
+pub(super) fn run_local(command: &mut Command) -> Result<Vec<u8>, String> {
     let start = Instant::now();
-    let child = Command::new(&cli)
-        .current_dir(bin)
-        .env_clear()
-        .env("SystemRoot", OsString::from_wide(&windows[..n]))
-        .env("OTEL_SDK_DISABLED", "true")
-        .env("DOCKER_CLI_HINTS", "false")
-        .arg("--config")
-        .arg(empty_config)
-        .args([
-            "--host",
-            ENGINE,
-            "stats",
-            "--no-stream",
-            "--no-trunc",
-            "--format",
-            FORMAT,
-        ])
+    let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

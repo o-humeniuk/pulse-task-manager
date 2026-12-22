@@ -106,11 +106,14 @@ impl App {
     pub(super) fn diagnostics(&mut self, p: &mut Paint, x: f32, w: f32) {
         let c = p.c;
         let tab = self.diag.tab;
-        for (i, label) in ["Slowdowns", "Dev tools", "Docker"].iter().enumerate() {
+        for (i, label) in ["Slowdowns", "Dev tools", "Docker", "WSL"]
+            .iter()
+            .enumerate()
+        {
             self.btn(
                 p,
                 Hit::Diag(Control::Tab(i)),
-                [x + 99. * i as f32, 78., 96., 34.],
+                [x + 92. * i as f32, 78., 90., 34.],
                 label,
                 tab == i,
             )
@@ -118,10 +121,13 @@ impl App {
         self.btn(
             p,
             Hit::ToggleDiagnostics,
-            [x + 310., 78., 125., 34.],
+            [x + 373., 78., 126., 34.],
             "‹ Back   Ctrl+D",
             false,
         );
+        if tab == 3 {
+            return self.linux_page(p, x, w);
+        }
         if tab == 2 {
             return self.docker_page(p, x, w);
         }
