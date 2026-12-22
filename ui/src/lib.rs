@@ -54,6 +54,7 @@ enum Hit {
     Range(usize),
 }
 enum Event {
+    PortResult(Result<String, String>),
     Docker(Result<Vec<docker::Container>, String>),
     Found(String, Result<Vec<(Key, String)>, String>),
     Details(Key, Details),
@@ -228,6 +229,10 @@ impl App {
                         ins.details = d
                     }
                 }
+                Event::PortResult(r) => {
+                    self.tools.stopping = false;
+                    self.show(r.unwrap_or_else(|e| e))
+                }
                 Event::Notice(m) => self.show(m),
                 Event::Archive(a) => self.archive = *a,
                 Event::Found(path, result) => self.found(path, result),
@@ -327,6 +332,7 @@ impl App {
                 self.ins = None;
                 self.tools.editing = false;
                 self.tools.files = false;
+                self.tools.selection = None;
                 if self.page != 2 && self.page != 4 {
                     self.page = 0
                 }
@@ -422,6 +428,7 @@ impl App {
         });
     }
     fn navigate(&mut self, n: usize) {
+        self.tools.selection = None;
         if n == 4 {
             if self.page != 4 {
                 self.last_page = self.page
@@ -444,6 +451,9 @@ impl App {
         let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
         match k {
             VK_D if ctrl => self.toggle_diagnostics(),
+            VK_ESCAPE if self.tools.selection.is_some() && !self.focus => {
+                self.tools.selection = None
+            }
             VK_ESCAPE => {
                 if self.focus {
                     self.run = false;
@@ -465,6 +475,7 @@ impl App {
                 self.ins = None;
                 self.tools.editing = false;
                 self.tools.files = false;
+                self.tools.selection = None;
                 if self.page != 2 && self.page != 4 {
                     self.page = 0
                 }

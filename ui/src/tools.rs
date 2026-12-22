@@ -3,6 +3,10 @@ use std::{collections::HashMap, path::Path};
 use telemetry::locks;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Tool {
+    Listening,
+    Select(usize),
+    Return,
+    Stop(endpoint::Stop),
     Ports,
     Files,
     Quick(u16),
@@ -13,8 +17,26 @@ pub(super) enum Tool {
     Scan,
     Release(Key, bool),
 }
+#[derive(Clone)]
+pub(super) struct Selection {
+    port: Port,
+    key: Key,
+    name: String,
+}
+impl Selection {
+    fn can_stop(&self) -> bool {
+        self.key.birth != 0
+            && self.key.pid > 4
+            && self.key.pid != std::process::id()
+            && self.port.serving()
+    }
+}
 #[derive(Default)]
 pub(super) struct Tools {
+    pub selection: Option<Selection>,
+    shown: Vec<Selection>,
+    listening: bool,
+    pub stopping: bool,
     pub files: bool,
     pub editing: bool,
     path: String,
@@ -120,10 +142,19 @@ impl App {
             .ports
             .iter()
             .filter_map(|v| {
+                if t.listening && !v.serving() {
+                    return None;
+                }
                 if t.quick != 0 && v.number != t.quick {
                     return None;
                 }
                 let name = names.get(&v.pid).copied().unwrap_or("Not available");
+                if let Some(pid) = q.strip_prefix("pid:") {
+                    return (pid.parse::<u32>() == Ok(v.pid)).then_some((v, name));
+                }
+                if let Some(port) = q.strip_prefix(':').and_then(|q| q.parse::<u16>().ok()) {
+                    return (port == v.number).then_some((v, name));
+                }
                 if !q.is_empty()
                     && !format!(
                         "{name} {} {} {}:{} {} {}",
@@ -153,6 +184,13 @@ impl App {
     }
     pub(super) fn tool(&mut self, h: HWND, tool: Tool) {
         match tool {
+            Tool::Select(i) => self.tools.selection = self.tools.shown.get(i).cloned(),
+            Tool::Return => self.tools.selection = None,
+            Tool::Stop(action) => self.stop_port(h, action),
+            Tool::Listening => {
+                self.tools.listening = !self.tools.listening;
+                self.view.offset = 0
+            }
             Tool::Files | Tool::Ports => {
                 self.tools.files = tool == Tool::Files;
                 self.view.offset = 0;
@@ -242,6 +280,9 @@ impl App {
         }
     }
     pub(super) fn tools_page(&mut self, p: &mut Paint, x: f32, w: f32) {
+        if self.tools.selection.is_some() {
+            return self.port_detail(p, x, w);
+        }
         let c = p.c;
         self.btn(
             p,
@@ -346,35 +387,44 @@ impl App {
                 self.tools.quick == v,
             )
         }
+        let toggle = [x + w - 149., 131., 149., 32.];
+        self.btn(
+            p,
+            Hit::Tool(Tool::Listening),
+            toggle,
+            "Listening only",
+            self.tools.listening,
+        );
         let y = 181.;
-        let top = y + 42.;
-        let n = ((p.h - top - 46.) / 35.).max(1.) as usize;
+        let top = y + 44.;
+        let rh = 60.;
+        let n = ((p.h - top - 46.) / rh).max(1.) as usize;
         p.fill([x, y, w, p.h - y - 42.], 11., c.panel, true);
         let widths = [
-            (w - 350.) * 0.38,
-            76.,
-            88.,
-            74.,
-            (w - 350.) * 0.30,
-            112.,
-            (w - 350.) * 0.32,
+            (w - 315.) * 0.37,
+            86.,
+            120.,
+            (w - 315.) * 0.31,
+            (w - 315.) * 0.32,
+            109.,
         ];
         let mut left = x;
-        for (i, title) in [
-            "Process",
-            "PID",
-            "Protocol",
-            "Port",
-            "Local address",
-            "State",
-            "Remote",
+        for (i, (title, sort)) in [
+            ("Process", 0),
+            ("Port", 3),
+            ("State", 5),
+            ("Local host", 4),
+            ("Remote", 6),
+            ("Action", 7),
         ]
-        .iter()
+        .into_iter()
         .enumerate()
         {
-            let r = [left + 3., y + 5., widths[i] - 6., 32.];
-            self.area(p, Hit::Tool(Tool::Sort(i)), r, false);
-            let mark = if self.tools.col != i {
+            let r = [left + 2., y + 4., widths[i] - 4., 36.];
+            if sort != 7 {
+                self.area(p, Hit::Tool(Tool::Sort(sort)), r, false);
+            }
+            let arrow = if self.tools.col != sort {
                 ""
             } else if self.tools.reverse {
                 " ↓"
@@ -382,42 +432,86 @@ impl App {
                 " ↑"
             };
             p.label(
-                &format!("{title}{mark}"),
-                [left + 10., y, widths[i] - 11., 42.],
-                -12,
-                c.sub,
+                &format!("{title}{arrow}"),
+                [left + 12., y, widths[i] - 13., 44.],
+                -14,
+                c.fg,
             );
             left += widths[i];
         }
         let rows = self.port_rows();
         let len = rows.len();
         let offset = self.view.offset.min(len.saturating_sub(n));
-        for (j, (v, name)) in rows.iter().skip(offset).take(n).enumerate() {
-            let y = top + j as f32 * 35.;
-            p.line((x + 1., y), (x + w - 1., y), c.edge, 0.6);
-            let mut left = x;
-            for (i, s) in [
-                *name,
-                &v.pid.to_string(),
-                &v.protocol,
-                &v.number.to_string(),
-                &v.address,
-                &v.state,
-                &v.remote,
-            ]
-            .iter()
-            .enumerate()
-            {
-                let r = [left + 10., y, widths[i] - 14., 35.];
-                if i == 1 || i == 3 {
-                    p.num(s, [r[0], y, 48., 35.], 13, c.fg)
-                } else {
-                    p.label(s, r, 13, if i == 0 { c.fg } else { c.sub })
-                }
-                left += widths[i];
+        let shown: Vec<_> = rows
+            .into_iter()
+            .skip(offset)
+            .take(n)
+            .map(|(v, name)| Selection {
+                key: self
+                    .s
+                    .processes
+                    .iter()
+                    .find(|p| p.key.pid == v.pid)
+                    .map(|p| p.key)
+                    .unwrap_or_default(),
+                port: v.clone(),
+                name: name.to_owned(),
+            })
+            .collect();
+        for (j, s) in shown.iter().enumerate() {
+            let y = top + j as f32 * rh;
+            let v = &s.port;
+            p.line((x + 1., y), (x + w - 1., y), c.edge, 0.75);
+            self.area(
+                p,
+                Hit::Tool(Tool::Select(j)),
+                [x + 4., y + 2., w - 8., rh - 4.],
+                false,
+            );
+            let mut a = x + 12.;
+            let (remote, remote_port) = v.remote.rsplit_once(':').unwrap_or(("—", ""));
+            let lines = [
+                (s.name.clone(), format!("PID {}", v.pid)),
+                (v.number.to_string(), v.protocol.clone()),
+                (
+                    v.state.clone(),
+                    if v.address.contains(':') {
+                        "IPv6"
+                    } else {
+                        "IPv4"
+                    }
+                    .into(),
+                ),
+                (v.address.clone(), v.scope().into()),
+                (
+                    remote.to_string(),
+                    if remote_port.is_empty() {
+                        String::new()
+                    } else {
+                        format!("Port {remote_port}")
+                    },
+                ),
+            ];
+            for (i, (primary, secondary)) in lines.iter().enumerate() {
+                p.label(
+                    primary,
+                    [a, y + 5., widths[i] - 16., 25.],
+                    if i == 1 { 17 } else { 15 },
+                    c.fg,
+                );
+                p.label(secondary, [a, y + 30., widths[i] - 15., 24.], 14, c.sub);
+                a += widths[i];
+            }
+            let r = [x + w - 105., y + 12., 94., 36.];
+            if s.can_stop() {
+                p.fill(r, 7., c.soft, true);
+                p.center("Stop app…", r, -14, c.warn)
+            } else {
+                p.center("Details", r, 14, c.sub)
             }
         }
-        if rows.is_empty() {
+        self.tools.shown = shown;
+        if len == 0 {
             p.center(
                 if self.s.ports_ok {
                     "No matching ports"
@@ -425,7 +519,7 @@ impl App {
                     "Not available"
                 },
                 [x, top, w, 76.],
-                14,
+                15,
                 c.sub,
             )
         }
@@ -433,10 +527,122 @@ impl App {
         self.scroll_max = len.saturating_sub(n);
         self.view.offset = offset;
         p.label(
-            &format!("{len} endpoints   ·   TCP and UDP   ·   IPv4 and IPv6"),
+            &format!(
+                "{len} endpoints    ·    Select a row for details    ·    Search :3000 or pid:1234"
+            ),
             [x, p.h - 41., w, 34.],
-            12,
+            14,
             c.sub,
         );
+    }
+    fn port_detail(&mut self, p: &mut Paint, x: f32, w: f32) {
+        let c = p.c;
+        let Some(s) = self.tools.selection.clone() else {
+            return;
+        };
+        let v = &s.port;
+        self.btn(
+            p,
+            Hit::Tool(Tool::Return),
+            [x, 80., 125., 35.],
+            "‹   All ports",
+            true,
+        );
+        p.label(
+            &format!("{}   ·   PID {}", s.name, v.pid),
+            [x + 145., 77., w - 145., 40.],
+            18,
+            c.fg,
+        );
+        p.fill([x, 130., w, 213.], 12., c.panel, true);
+        for (i, (title, value)) in [
+            ("Local endpoint", v.endpoint()),
+            ("Binding", v.scope().to_string()),
+            ("Protocol", format!("{}   ·   {}", v.protocol, v.state)),
+            (
+                "Remote endpoint",
+                if v.remote.is_empty() {
+                    "—".into()
+                } else {
+                    v.remote.clone()
+                },
+            ),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let y = 143. + 47. * i as f32;
+            p.label(title, [x + 22., y, 166., 44.], 15, c.sub);
+            p.label(
+                value,
+                [x + 196., y, w - 214., 44.],
+                if value.len() > 42 { 15 } else { 17 },
+                c.fg,
+            );
+        }
+        let alive = self.s.processes.iter().any(|p| p.key == s.key) && self.s.ports.contains(v);
+        let note = if self.tools.stopping {
+            "Checking ownership and waiting for the socket to close…"
+        } else if self.demo {
+            "Demo only. No application can be stopped."
+        } else if !s.can_stop() {
+            "Stop is available for accessible TCP listeners and bound UDP sockets."
+        } else if !alive {
+            "The selected endpoint is no longer owned by this process."
+        } else {
+            "Stopping this process closes all its connections and can interrupt other work."
+        };
+        p.label(note, [x + 4., 353., w - 8., 43.], 15, c.fg);
+        if alive && s.can_stop() && !self.tools.stopping && !self.demo {
+            for (j, (title, action)) in [
+                ("Ask app to close", endpoint::Stop::Close),
+                ("End process", endpoint::Stop::End),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let r = [x + j as f32 * 199., 412., 188., 43.];
+                p.fill(r, 8., c.panel, true);
+                self.area(p, Hit::Tool(Tool::Stop(action)), r, false);
+                p.center(title, r, 15, if j == 0 { c.fg } else { c.red })
+            }
+            p.label(
+                "For a headless development server, End process stops the selected PID.",
+                [x, 464., w, 31.],
+                14,
+                c.sub,
+            );
+        }
+    }
+    fn stop_port(&mut self, h: HWND, action: endpoint::Stop) {
+        let Some(s) = self.tools.selection.clone() else {
+            return;
+        };
+        if self.demo || self.tools.stopping || !s.can_stop() {
+            return;
+        }
+        let verb = if action == endpoint::Stop::End {
+            "End this process immediately"
+        } else {
+            "Ask this application to close all its windows"
+        };
+        if !confirm(
+            h,
+            &format!(
+                "{verb}?\n\n{} (PID {})\n{} {}\n\nAll connections owned by this process will be affected. Unsaved work may be lost.",
+                s.name,
+                s.key.pid,
+                s.port.protocol,
+                s.port.endpoint()
+            ),
+        ) {
+            return;
+        }
+        self.tools.stopping = true;
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let result = endpoint::stop_owner(&s.port, s.key, action);
+            let _ = tx.send(Event::PortResult(result));
+        });
     }
 }
