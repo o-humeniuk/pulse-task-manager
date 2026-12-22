@@ -40,7 +40,7 @@ pub struct Process {
     pub gpu: Option<f64>,
     pub net: Option<f64>,
 }
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Port {
     pub pid: u32,
     pub protocol: String,
@@ -477,6 +477,7 @@ fn ratios() {
 }
 mod actions;
 pub mod docker;
+pub mod endpoint;
 pub mod history;
 pub mod pressure;
 pub use actions::*;
