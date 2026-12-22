@@ -4,6 +4,12 @@ Pulse is a native Windows task manager built with stable Rust, Win32, Direct2D a
 
 ## Getting started
 
+Download [pulse.exe for Windows x64](https://github.com/o-humeniuk/pulse-task-manager/releases/download/v0.1.0/pulse.exe) from the [v0.1.0 release](https://github.com/o-humeniuk/pulse-task-manager/releases/tag/v0.1.0). Save it in a writable folder and double-click it. The portable executable is unsigned. To verify the download, compare the output of `Get-FileHash .\pulse.exe -Algorithm SHA256` with the checksum published on the release page.
+
+Press **Ctrl+D** for developer diagnostics. To try the sample data, close Pulse and run `.\pulse.exe --demo` from PowerShell.
+
+### Building from source
+
 Use a current stable x64 MSVC Rust toolchain, Visual Studio C++ Build Tools and a Windows SDK.
 
 ```powershell

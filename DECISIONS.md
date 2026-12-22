@@ -16,3 +16,4 @@
 - Recheck socket ownership, process creation time and protections before closing or ending a port owner. Never stop a service or close a remote handle to free a port.
 - Preserve Windows Task Manager. Use a single Pulse window per desktop. The user approved a one-time user PATH addition. The app makes no persistent PATH changes.
 - Use the Processes table as the density reference. Names use 14 logical pixels, metrics 13 and muted PIDs 12. Show a count for grouped processes and sort those groups after individual PIDs. Keep Ctrl+D active without displaying a hint.
+- Distribute v0.1.0 as an unsigned portable Windows x64 executable with a SHA-256 checksum. Remap local build paths before packaging. Fast-forward main after Windows checks pass to preserve the noreply identity on new commits.
