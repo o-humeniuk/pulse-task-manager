@@ -288,8 +288,7 @@ impl App {
                 let keep = (self.diag.show_more
                     || r.samples > 0
                     || !r.bindings.is_empty()
-                    || !query.is_empty()
-                    || tab == 1)
+                    || !query.is_empty())
                     && (tab == 0 || r.kind.is_some())
                     && (query.is_empty()
                         || r.bindings.iter().any(|v| format!(":{v}") == query)
