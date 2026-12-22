@@ -115,9 +115,6 @@ impl App {
                 }
             }
             p.label(title, [49., y, side - 59., 40.], -14, ink);
-            if n == 4 && side > 180. {
-                p.num("Ctrl+D", [side - 53., y, 36., 40.], 10, c.sub);
-            }
         }
         p.label(
             NAV.iter().find(|v| v.1 == self.page).unwrap().0,
