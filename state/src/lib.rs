@@ -10,8 +10,9 @@ pub enum Theme {
     Light,
 }
 pub const FILTERS: [&str; 5] = ["All", "Apps", "Background", "System", "High Usage"];
-pub const COLUMNS: [&str; 7] = [
-    "Name", "Status", "CPU", "GPU", "Memory", "Disk I/O", "Network",
+pub const PID_COLUMN: usize = 7;
+pub const COLUMNS: [&str; 8] = [
+    "Name", "Status", "CPU", "GPU", "Memory", "Disk I/O", "Network", "PID",
 ];
 pub const MIB: f64 = 1048576.;
 pub fn percent(v: Option<f64>) -> String {
@@ -90,7 +91,11 @@ fn add(a: Option<f64>, b: Option<f64>) -> Option<f64> {
 }
 impl View {
     pub fn sort(&mut self, i: usize) {
-        self.reverse = if self.col == i { !self.reverse } else { i > 1 };
+        self.reverse = if self.col == i {
+            !self.reverse
+        } else {
+            i > 1 && i != PID_COLUMN
+        };
         self.col = i;
         self.offset = 0;
     }
@@ -140,10 +145,15 @@ impl View {
             }
         });
         rows.sort_by(|a, b| {
+            // Groups have a count instead of a single PID. Keep them after individual rows.
+            if self.col == PID_COLUMN && (a.members.len() > 1) != (b.members.len() > 1) {
+                return a.members.len().cmp(&b.members.len());
+            }
             let (a, b) = (&a.p, &b.p);
             let cmp = match self.col {
                 0 => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
                 1 => status(a).cmp(status(b)),
+                PID_COLUMN => a.key.pid.cmp(&b.key.pid),
                 i => {
                     let get = |p: &Process| [p.cpu, p.gpu, p.memory, p.disk, p.net][i - 2];
                     let (x, y) = (get(a), get(b));
@@ -217,6 +227,21 @@ mod tests {
             parent,
             cpu: Some(6.),
             ..Default::default()
+        }
+    }
+    #[test]
+    fn pid_sort_keeps_groups_last_in_both_directions() {
+        let mut v = View::default();
+        let mut one = p(10, 0);
+        one.name = "first".into();
+        let mut two = p(2, 0);
+        two.name = "second".into();
+        let processes = [one, two, p(1, 0), p(3, 0)];
+        for expected in [[2, 10], [10, 2]] {
+            v.sort(PID_COLUMN);
+            let rows = v.rows(&processes);
+            assert_eq!([rows[0].p.key.pid, rows[1].p.key.pid], expected);
+            assert_eq!(rows[2].members.len(), 2);
         }
     }
     #[test]

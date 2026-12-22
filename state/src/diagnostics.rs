@@ -234,6 +234,7 @@ impl Report {
             3 => r.mem,
             4 => r.growth,
             5 => r.io,
+            crate::PID_COLUMN => Some(f64::from(r.key.pid)),
             _ => Some(r.threads as f64),
         };
         self.rows.sort_by(|a, b| {
@@ -266,6 +267,22 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+    #[test]
+    fn pid_sort_is_numeric_and_independent_of_usage() {
+        let mut snapshot = frame(1, Some(8.), 1.);
+        snapshot.processes.push(Process {
+            key: Key { pid: 100, birth: 2 },
+            cpu: Some(1.),
+            ..Default::default()
+        });
+        let mut t = Trends::default();
+        t.record(&snapshot);
+        let mut report = t.report(&snapshot, 60);
+        report.sort(crate::PID_COLUMN, true);
+        assert_eq!(report.rows[0].key.pid, 100);
+        report.sort(crate::PID_COLUMN, false);
+        assert_eq!(report.rows[0].key.pid, 70);
     }
     #[test]
     fn pid_reuse_has_no_growth() {
