@@ -15,7 +15,7 @@ For a synthetic process list suitable for screenshots, run `cargo run --locked -
 
 ## Using Pulse
 
-- **Processes** groups executables by name in Simple mode. Select a row and open Group to choose a specific instance. Pro shows PIDs with children indented under their parents. Sort a column with its heading. In Pro, the sort applies among siblings.
+- **Processes** groups executables by name in Simple mode. Single-click a row to select it. Double-click or press Enter to inspect. Group appears for executables with multiple instances. Pro shows PIDs with children indented under their parents. Sort a column with its heading. In Pro, the sort applies among siblings.
 - **Search** with Ctrl+K. Enter a name or PID to filter processes. On the ports page, search endpoint information. Scroll the table with the mouse wheel or use the arrow and page keys.
 - **Run New Task** accepts an application name or path. Press Enter to open it or Escape to cancel.
 - **Performance** displays 60 live samples. Scroll for individual disks, network adapters, logical CPUs and available temperature sensors. Hover over a graph to inspect a reading. Temperature names come from Windows thermal zones. Their physical location depends on firmware.
@@ -54,6 +54,32 @@ cargo run -p telemetry --example lock_probe
 ```
 
 The first compares its own counters and loopback listener to Windows and tests controls on its own children. The second creates a temporary file and a window, verifies both file and folder detection, then asks that window to close and checks the result.
+
+## Developer diagnostics
+
+Start with `pulse --dev` or press **Ctrl+D** in Pulse to toggle between Diagnostics and the previous page. A second launch restores the existing window and keeps its mode and page. To preview Docker and WSL without a running engine, close Pulse and use `pulse --demo --dev`. Select Docker or WSL and request a snapshot.
+
+**Slowdowns** ranks processes using 15 or 60 one-second samples. Freeze holds the report while sampling continues. CPU avg and peak use the available samples for each process. Δ RAM is the change in working set during the selected interval. The table hides inaccessible processes by default unless they have a listening socket or match a search. Process histories stay in memory and are discarded on exit or PID reuse. Averages use available readings.
+
+The pressure flags are troubleshooting hints. At least five samples are required. A condition must be present in at least half of the selected samples. The current thresholds are 85% CPU, 90% RAM or committed memory, and 20 ms transfer latency together with 70% disk activity. A reading of 100 pages in per second with 90% RAM usage triggers a paging hint. Hard faults can involve mapped files. A single spike or an increasing working set is insufficient evidence of a leak.
+
+**Dev tools** filters known runtime, build, database, editor, shell, container and VM process names. The [Docker stats](https://docs.docker.com/reference/cli/docker/container/stats/) view uses a single on-demand local named-pipe sample from the standard Docker Desktop CLI. It ignores remote contexts. The WSL view shows readable host totals and can request the names of running distributions. VM readings can include shared workloads. No per-distribution attribution is inferred.
+
+### Free a listener
+
+1. In Locks & Ports, turn on **Listening only** and enter a local port such as `:3000`. Alternatively, click a port next to a process under Diagnostics.
+2. Select **Stop app…**. Check the name, PID, protocol and local host. **Ask app to close** sends a normal close request to the app's windows. Save work if prompted.
+3. For a headless server, prefer its normal shutdown command. **End process** is a separately confirmed fallback. It terminates the entire process, including other connections.
+4. Review the refreshed socket list. Another binding or a supervisor that restarts the application can keep the port in use. Pulse checks the process creation time and exact binding before acting.
+
+### Optional local developer probes
+
+```powershell
+cargo run --release -p state --example timing
+cargo run -p telemetry --example port_probe
+```
+
+The first reports aggregate readings without individual executable names or PIDs. The second verifies close and end requests on disposable test windows and confirms that both test sockets can be rebound.
 
 ## Components
 
