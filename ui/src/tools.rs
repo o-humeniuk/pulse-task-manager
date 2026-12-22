@@ -5,11 +5,12 @@ use telemetry::locks;
 pub(super) enum Tool {
     Listening,
     Select(usize),
+    Open(usize),
     Return,
     Stop(endpoint::Stop),
     Ports,
     Files,
-    Quick(u16),
+    Quick(&'static str),
     Sort(usize),
     Export,
     Flush,
@@ -22,8 +23,19 @@ pub(super) struct Selection {
     port: Port,
     key: Key,
     name: String,
+    label: String,
 }
 impl Selection {
+    fn id(&self) -> Port {
+        identity(&self.port)
+    }
+    fn title(&self) -> String {
+        if self.label.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{}   ·   {}", self.name, self.label)
+        }
+    }
     fn can_stop(&self) -> bool {
         self.key.birth != 0
             && self.key.pid > 4
@@ -34,7 +46,10 @@ impl Selection {
 #[derive(Default)]
 pub(super) struct Tools {
     pub selection: Option<Selection>,
-    shown: Vec<Selection>,
+    /// Every listed endpoint in table order.
+    rows: Vec<Selection>,
+    pub picks: Picks<Port>,
+    tap: Option<(Port, Instant, Point)>,
     listening: bool,
     pub stopping: bool,
     pub files: bool,
@@ -46,13 +61,27 @@ pub(super) struct Tools {
     message: String,
     col: usize,
     reverse: bool,
-    quick: u16,
+    quick: &'static str,
+}
+/// The connection state changes while an endpoint stays the same.
+fn identity(port: &Port) -> Port {
+    Port {
+        state: String::new(),
+        ..port.clone()
+    }
 }
 impl Tools {
+    pub(super) fn prune(&mut self, ports: &[Port]) {
+        if !self.picks.keys().is_empty() {
+            let live: Vec<_> = ports.iter().map(identity).collect();
+            self.picks.retain(|v| live.contains(v));
+        }
+    }
     pub(super) fn port_filter(&mut self) {
         self.selection = None;
         self.files = false;
-        self.quick = 0;
+        self.quick = "";
+        self.picks.clear();
         self.listening = false;
     }
 }
@@ -136,12 +165,12 @@ impl App {
             let _ = tx.send(Event::Found(path, result));
         });
     }
-    fn port_rows(&self) -> Vec<(&Port, &str)> {
+    fn port_rows(&self) -> Vec<(&Port, &str, &str)> {
         let names: HashMap<_, _> = self
             .s
             .processes
             .iter()
-            .map(|p| (p.key.pid, p.name.as_str()))
+            .map(|p| (p.key.pid, (p.name.as_str(), p.label.as_str())))
             .collect();
         let t = &self.tools;
         let q = self.view.query.trim().to_lowercase();
@@ -153,32 +182,44 @@ impl App {
                 if t.listening && !v.serving() {
                     return None;
                 }
-                if t.quick != 0 && v.number != t.quick {
+                if !t.quick.is_empty() && !port_matches(t.quick, v.number) {
                     return None;
                 }
-                let name = names.get(&v.pid).copied().unwrap_or("Not available");
+                let (name, label) = names.get(&v.pid).copied().unwrap_or(("Not available", ""));
                 if let Some(pid) = q.strip_prefix("pid:") {
-                    return (pid.parse::<u32>() == Ok(v.pid)).then_some((v, name));
+                    return (pid.parse::<u32>() == Ok(v.pid)).then_some((v, name, label));
                 }
-                if let Some(port) = q.strip_prefix(':').and_then(|q| q.parse::<u16>().ok()) {
-                    return (port == v.number).then_some((v, name));
+                if let Some(port) = port_pattern(&q) {
+                    return port_matches(port, v.number).then_some((v, name, label));
                 }
-                if !q.is_empty()
-                    && !format!(
-                        "{name} {} {} {}:{} {} {}",
-                        v.pid, v.protocol, v.address, v.number, v.state, v.remote
+                let number = v.number.to_string();
+                let found = if q.contains('*') {
+                    [
+                        name,
+                        label,
+                        &v.pid.to_string(),
+                        &v.protocol,
+                        &v.address,
+                        &format!("{}:{number}", v.address),
+                        &v.state,
+                        &v.remote,
+                    ]
+                    .iter()
+                    .any(|field| matches(&q, &field.to_lowercase()))
+                } else {
+                    format!(
+                        "{name} {label} {} {} {}:{} {} {}",
+                        v.pid, v.protocol, v.address, number, v.state, v.remote
                     )
                     .to_lowercase()
                     .contains(&q)
-                {
-                    return None;
-                }
-                Some((v, name))
+                };
+                found.then_some((v, name, label))
             })
             .collect();
-        rows.sort_by(|(a, n), (b, m)| {
+        rows.sort_by(|(a, n, x), (b, m, y)| {
             let c = match t.col {
-                0 => n.cmp(m),
+                0 => n.cmp(m).then(x.cmp(y)),
                 1 => a.pid.cmp(&b.pid),
                 2 => a.protocol.cmp(&b.protocol),
                 3 => a.number.cmp(&b.number),
@@ -192,7 +233,26 @@ impl App {
     }
     pub(super) fn tool(&mut self, h: HWND, tool: Tool) {
         match tool {
-            Tool::Select(i) => self.tools.selection = self.tools.shown.get(i).cloned(),
+            Tool::Select(i) => {
+                let t = &mut self.tools;
+                let Some(row) = t.rows.get(i).cloned() else {
+                    return;
+                };
+                let id = row.id();
+                let order: Vec<_> = t.rows.iter().map(Selection::id).collect();
+                let (ctrl, shift) = modifiers();
+                t.picks.click(id.clone(), &order, ctrl, shift);
+                let last = t.tap.take();
+                if ctrl || shift {
+                    return;
+                }
+                if last.is_some_and(|(v, time, at)| v == id && repeated(time, at, self.mouse)) {
+                    t.selection = Some(row)
+                } else {
+                    t.tap = Some((id, Instant::now(), self.mouse))
+                }
+            }
+            Tool::Open(i) => self.tools.selection = self.tools.rows.get(i).cloned(),
             Tool::Return => self.tools.selection = None,
             Tool::Stop(action) => self.stop_port(h, action),
             Tool::Listening => {
@@ -242,7 +302,7 @@ impl App {
                 let selected = self
                     .port_rows()
                     .iter()
-                    .map(|(v, _)| (*v).clone())
+                    .map(|(v, ..)| (*v).clone())
                     .collect::<Vec<_>>();
                 if selected.is_empty() {
                     self.show("No ports to export");
@@ -378,11 +438,15 @@ impl App {
         let r = [x + w - 106., 80., 106., 34.];
         self.area(p, Hit::Tool(Tool::Flush), r, false);
         p.center("Flush DNS", r, -13, c.warn);
-        for (i, v) in [0, 80, 443, 3000, 5173, 8080, 5432, 6379]
-            .into_iter()
-            .enumerate()
+        // Keep the last chip clear of the Listening only toggle in narrow windows.
+        let step = ((w - 157.) / 9.).min(72.);
+        for (i, v) in [
+            "", "80", "80*", "443", "3000", "5173", "8080", "5432", "6379",
+        ]
+        .into_iter()
+        .enumerate()
         {
-            let label = if v == 0 {
+            let label = if v.is_empty() {
                 "All".into()
             } else {
                 format!(":{v}")
@@ -390,7 +454,7 @@ impl App {
             self.btn(
                 p,
                 Hit::Tool(Tool::Quick(v)),
-                [x + i as f32 * 72., 131., 68., 32.],
+                [x + i as f32 * step, 131., step - 4., 32.],
                 &label,
                 self.tools.quick == v,
             )
@@ -453,33 +517,38 @@ impl App {
         let rows = self.port_rows();
         let len = rows.len();
         let offset = self.view.offset.min(len.saturating_sub(n));
-        let shown: Vec<_> = rows
+        let keys: HashMap<_, _> = self
+            .s
+            .processes
+            .iter()
+            .map(|p| (p.key.pid, p.key))
+            .collect();
+        let rows: Vec<_> = rows
             .into_iter()
-            .skip(offset)
-            .take(n)
-            .map(|(v, name)| Selection {
-                key: self
-                    .s
-                    .processes
-                    .iter()
-                    .find(|p| p.key.pid == v.pid)
-                    .map(|p| p.key)
-                    .unwrap_or_default(),
+            .map(|(v, name, label)| Selection {
+                key: keys.get(&v.pid).copied().unwrap_or_default(),
                 port: v.clone(),
                 name: name.to_owned(),
+                label: label.to_owned(),
             })
             .collect();
-        for (j, s) in shown.iter().enumerate() {
+        for (j, s) in rows.iter().skip(offset).take(n).enumerate() {
             let y = top + j as f32 * rh;
             let v = &s.port;
             p.line((x + 1., y), (x + w - 1., y), c.edge, 0.75);
             self.area(
                 p,
-                Hit::Tool(Tool::Select(j)),
+                Hit::Tool(Tool::Select(offset + j)),
                 [x + 4., y + 2., w - 8., rh - 4.],
-                false,
+                self.tools.picks.contains(&s.id()),
             );
-            p.label(&s.name, [x + 12., y, widths[0] - 16., rh], 14, c.fg);
+            let name_width = widths[0] - 16.;
+            if s.label.is_empty() {
+                p.label(&s.name, [x + 12., y, name_width, rh], 14, c.fg);
+            } else {
+                p.label(&s.name, [x + 12., y + 2., name_width, 22.], 14, c.fg);
+                p.label(&s.label, [x + 12., y + 23., name_width, 19.], 11, c.sub);
+            }
             p.num(
                 &v.pid.to_string(),
                 [x + widths[0], y, widths[1] - 10., rh],
@@ -512,18 +581,19 @@ impl App {
             for (i, (primary, secondary)) in lines.iter().enumerate() {
                 let width = widths[i + 2];
                 p.label(primary, [a, y + 2., width - 14., 22.], 14, c.fg);
-                p.label(secondary, [a, y + 23., width - 14., 19.], 12, c.sub);
+                p.label(secondary, [a, y + 23., width - 14., 19.], 11, c.sub);
                 a += width;
             }
             let r = [x + w - 100., y + 8., 88., 30.];
             if s.can_stop() {
                 p.fill(r, 7., c.soft, true);
+                self.hits.push((r, Hit::Tool(Tool::Open(offset + j))));
                 p.center("Stop app…", r, -13, c.warn)
             } else {
                 p.center("Details", r, 13, c.sub)
             }
         }
-        self.tools.shown = shown;
+        self.tools.rows = rows;
         if len == 0 {
             p.center(
                 if self.s.ports_ok {
@@ -541,7 +611,11 @@ impl App {
         self.view.offset = offset;
         p.label(
             &format!(
-                "{len} endpoints    ·    Select a row for details    ·    Search :3000 or pid:1234"
+                "{len} endpoints    ·    {}    ·    Search :3000, 80* or pid:1234",
+                match self.tools.picks.keys().len() {
+                    0 | 1 => "Double-click for details, Del to end process".into(),
+                    n => format!("{n} selected, Del to end processes"),
+                }
             ),
             [x, p.h - 41., w, 34.],
             12,
@@ -561,7 +635,7 @@ impl App {
             "‹   All ports",
             true,
         );
-        p.process_title(&s.name, v.pid, [x + 145., 77., w - 149., 40.]);
+        p.process_title(&s.title(), v.pid, [x + 145., 77., w - 149., 40.]);
         p.fill([x, 130., w, 172.], 12., c.panel, true);
         for (i, (title, value)) in [
             ("Local endpoint", v.endpoint()),
@@ -617,6 +691,45 @@ impl App {
             );
         }
     }
+    pub(super) fn open_port(&mut self) {
+        let t = &mut self.tools;
+        if t.selection.is_none()
+            && let Some(id) = t.picks.single()
+        {
+            t.selection = t.rows.iter().find(|r| r.id() == *id).cloned()
+        }
+    }
+    /// Ends the owners of the selected endpoints, each one once.
+    pub(super) fn end_ports(&mut self, h: HWND) {
+        let mut owners: Vec<(&Selection, Vec<u16>)> = vec![];
+        for r in &self.tools.rows {
+            if !self.tools.picks.contains(&r.id()) {
+                continue;
+            }
+            match owners.iter_mut().find(|o| o.0.port.pid == r.port.pid) {
+                Some((_, ports)) if ports.contains(&r.port.number) => {}
+                Some((_, ports)) => ports.push(r.port.number),
+                None => owners.push((r, vec![r.port.number])),
+            }
+        }
+        let keys = owners.iter().map(|o| o.0.key).collect();
+        let lines = owners
+            .iter()
+            .map(|(r, ports)| {
+                let more = match ports.len() {
+                    1 => String::new(),
+                    n => format!(" and {} more", n - 1),
+                };
+                format!(
+                    "{} (PID {})  ·  port {}{more}",
+                    r.title(),
+                    r.port.pid,
+                    ports[0]
+                )
+            })
+            .collect();
+        self.end_all(h, lines, keys)
+    }
     fn stop_port(&mut self, h: HWND, action: endpoint::Stop) {
         let Some(s) = self.tools.selection.clone() else {
             return;
@@ -633,7 +746,7 @@ impl App {
             h,
             &format!(
                 "{verb}?\n\n{} (PID {})\n{} {}\n\nAll connections owned by this process will be affected. Unsaved work may be lost.",
-                s.name,
+                s.title(),
                 s.key.pid,
                 s.port.protocol,
                 s.port.endpoint()

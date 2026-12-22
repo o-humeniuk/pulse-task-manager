@@ -214,7 +214,7 @@ impl App {
             .containers
             .rows
             .iter()
-            .filter(|r| r.name.to_lowercase().contains(&q) || r.id.contains(&q))
+            .filter(|r| matches(&q, &r.name.to_lowercase()) || matches(&q, &r.id))
             .collect();
         self.scroll_max = rows.len().saturating_sub(n);
         self.view.offset = self.view.offset.min(self.scroll_max);

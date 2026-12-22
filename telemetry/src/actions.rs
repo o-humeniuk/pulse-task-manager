@@ -148,7 +148,16 @@ pub fn apply(keys: &[Key], a: Action) -> Result<(), String> {
                 _ => return Err("Unsupported setting".into()),
             };
             if ok == 0 {
-                return Err(std::io::Error::last_os_error().to_string());
+                let error = std::io::Error::last_os_error();
+                // Ending one process can make related ones exit on their own.
+                let mut code = STILL_ACTIVE as u32;
+                if a == Action::End
+                    && GetExitCodeProcess(h.0, &mut code) != 0
+                    && code != STILL_ACTIVE as u32
+                {
+                    continue;
+                }
+                return Err(error.to_string());
             }
         }
     }

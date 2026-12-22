@@ -14,6 +14,8 @@
 - Keep trend samples in memory for up to 60 readings per process. Treat thresholds as hypotheses and distinguish shared host counters from container and distribution data.
 - Use only explicitly requested, read-only snapshots for the local Docker CLI and WSL. Isolate Docker from remote contexts. Limit each query to ten seconds. Demo mode uses fixtures instead.
 - Recheck socket ownership, process creation time and protections before closing or ending a port owner. Never stop a service or close a remote handle to free a port.
+- Show Java application and Windows service names as a small second line under the process on Locks & Ports. Read the JVM status file instead of command lines, which can hold secrets and may only name an argument file. Discard arguments and keep the names in memory.
+- Support Ctrl, Shift and Delete on the process tables. Always list the targets and ask first, with No as the default. Validate every target before ending any.
 - Preserve Windows Task Manager. Use a single Pulse window per desktop. The user approved a one-time user PATH addition. The app makes no persistent PATH changes.
 - Use the Processes table as the density reference. Names use 14 logical pixels, metrics 13 and muted PIDs 12. Show a count for grouped processes and sort those groups after individual PIDs. Keep Ctrl+D active without displaying a hint.
 - Distribute v0.1.0 as an unsigned portable Windows x64 executable with a SHA-256 checksum. Remap local build paths before packaging. Fast-forward main after Windows checks pass to preserve the noreply identity on new commits.

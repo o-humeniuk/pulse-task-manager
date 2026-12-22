@@ -73,6 +73,10 @@ pub struct Row {
     pub p: Process,
     pub members: Vec<Key>,
     pub depth: usize,
+    /// Whether the row has child processes in the tree.
+    pub parent: bool,
+    /// Descendants not listed because this row is collapsed.
+    pub hidden: usize,
 }
 #[derive(Default)]
 pub struct View {
@@ -82,11 +86,46 @@ pub struct View {
     pub col: usize,
     pub reverse: bool,
     pub offset: usize,
+    pub collapsed: HashSet<Key>,
 }
 fn add(a: Option<f64>, b: Option<f64>) -> Option<f64> {
     match (a, b) {
         (Some(x), Some(y)) => Some(x + y),
         _ => a.or(b),
+    }
+}
+/// Case-sensitive search over one field. Plain text matches anywhere. A pattern
+/// with `*` must cover the whole field, so `80*` means "starts with 80".
+pub fn matches(pattern: &str, text: &str) -> bool {
+    let Some((first, rest)) = pattern.split_once('*') else {
+        return text.contains(pattern);
+    };
+    let Some(mut text) = text.strip_prefix(first) else {
+        return false;
+    };
+    let (middle, last) = rest.rsplit_once('*').unwrap_or(("", rest));
+    for part in middle.split('*') {
+        let Some(i) = text.find(part) else {
+            return false;
+        };
+        text = &text[i + part.len()..];
+    }
+    text.ends_with(last)
+}
+/// Reads `:80`, `:80*` or `80*` as a local port pattern. A bare number stays
+/// a general search because it can also be a PID or part of an address.
+pub fn port_pattern(query: &str) -> Option<&str> {
+    let digits = query.strip_prefix(':').unwrap_or(query);
+    let valid = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit() || b == b'*');
+    (valid && (digits.len() < query.len() || digits.contains('*'))).then_some(digits)
+}
+/// Without `*` the port must be equal to the pattern.
+pub fn port_matches(pattern: &str, port: u16) -> bool {
+    let port = port.to_string();
+    if pattern.contains('*') {
+        matches(pattern, &port)
+    } else {
+        pattern == port
     }
 }
 impl View {
@@ -105,7 +144,7 @@ impl View {
         let q = self.query.trim().to_lowercase();
         for p in ps {
             let name = p.name.to_lowercase();
-            if !name.contains(&q) && !p.key.pid.to_string().contains(&q) {
+            if !matches(&q, &name) && !matches(&q, &p.key.pid.to_string()) {
                 continue;
             }
             if !self.pro
@@ -131,7 +170,7 @@ impl View {
             rows.push(Row {
                 p: p.clone(),
                 members: vec![p.key],
-                depth: 0,
+                ..Default::default()
             })
         }
         rows.retain(|r| {
@@ -183,19 +222,30 @@ impl View {
                 roots.push(i)
             }
         }
-        let mut ordered = vec![];
+        // A search has to show matches inside collapsed branches too.
+        let folding = q.is_empty();
+        let mut ordered: Vec<Row> = vec![];
         let mut seen = HashSet::new();
         for i in roots.into_iter().chain(0..rows.len()) {
-            let mut stack = vec![(i, 0)];
-            while let Some((j, depth)) = stack.pop() {
+            let mut stack = vec![(i, 0, None::<usize>)];
+            while let Some((j, depth, mut under)) = stack.pop() {
                 if !seen.insert(j) {
                     continue;
                 }
                 let r = &mut rows[j];
-                r.depth = depth;
-                ordered.push(r.clone());
-                if let Some(kids) = tree.get(&r.p.key.pid) {
-                    stack.extend(kids.iter().rev().map(|&k| (k, depth + 1)))
+                let kids = tree.get(&r.p.key.pid);
+                if let Some(top) = under {
+                    ordered[top].hidden += 1
+                } else {
+                    r.depth = depth;
+                    r.parent = kids.is_some();
+                    if folding && self.collapsed.contains(&r.p.key) {
+                        under = Some(ordered.len())
+                    }
+                    ordered.push(r.clone());
+                }
+                if let Some(kids) = kids {
+                    stack.extend(kids.iter().rev().map(|&k| (k, depth + 1, under)))
                 }
             }
         }
@@ -245,6 +295,55 @@ mod tests {
         }
     }
     #[test]
+    fn wildcard_covers_the_whole_field() {
+        assert!(matches("", "java.exe"));
+        assert!(matches("ava", "java.exe"));
+        for ok in ["*", "java*", "*.exe", "j*a*exe", "**", "java.exe*"] {
+            assert!(matches(ok, "java.exe"), "{ok}");
+        }
+        for bad in ["ava*", "*java", "java*x*exe", "java.exe*exe"] {
+            assert!(!matches(bad, "java.exe"), "{bad}");
+        }
+        assert!(!matches("80*80", "80"));
+    }
+    #[test]
+    fn port_patterns() {
+        for (q, want) in [
+            (":80", Some("80")),
+            (":80*", Some("80*")),
+            ("80*", Some("80*")),
+            ("80", None),
+            ("java*", None),
+            ("80.77*", None),
+            ("::1", None),
+            (":", None),
+            ("", None),
+        ] {
+            assert_eq!(port_pattern(q), want, "{q}");
+        }
+        for port in [80, 800, 8080, 8091] {
+            assert!(port_matches("80*", port));
+        }
+        assert!(!port_matches("80*", 1800));
+        assert!(port_matches("80", 80));
+        assert!(!port_matches("80", 8080));
+    }
+    #[test]
+    fn process_search_supports_wildcards() {
+        let mut v = View {
+            query: "JAVA*".into(),
+            ..Default::default()
+        };
+        let mut java = p(4, 0);
+        java.name = "java.exe".into();
+        let mut other = p(8, 0);
+        other.name = "notjava.exe".into();
+        let all = [java, other];
+        assert_eq!(v.rows(&all).len(), 1);
+        v.query = "java".into();
+        assert_eq!(v.rows(&all).len(), 2);
+    }
+    #[test]
     fn grouped_usage() {
         let v = View {
             filter: 4,
@@ -271,6 +370,31 @@ mod tests {
         assert_eq!(r[0].p.key.pid, 1);
     }
     #[test]
+    fn collapsed_branches_are_hidden_and_counted() {
+        let all = [p(1, 0), p(3, 1), p(9, 3), p(10, 3), p(20, 0)];
+        let mut v = View {
+            pro: true,
+            ..Default::default()
+        };
+        let list = |v: &View| -> Vec<_> {
+            let rows = v.rows(&all);
+            rows.iter()
+                .map(|r| (r.p.key.pid, r.parent, r.hidden))
+                .collect()
+        };
+        assert_eq!(list(&v).len(), 5);
+        v.collapsed.insert(all[1].key);
+        assert_eq!(list(&v), [(1, true, 0), (3, true, 2), (20, false, 0)]);
+        // The outer branch counts everything below it.
+        v.collapsed.insert(all[0].key);
+        assert_eq!(list(&v), [(1, true, 3), (20, false, 0)]);
+        v.query = "10".into();
+        assert_eq!(list(&v), [(10, false, 0)]);
+        v.query.clear();
+        v.pro = false;
+        assert!(v.rows(&all).iter().all(|r| r.hidden == 0));
+    }
+    #[test]
     fn bounded() {
         let mut h = History::default();
         for _ in 0..200 {
@@ -280,3 +404,5 @@ mod tests {
     }
 }
 pub mod diagnostics;
+mod picks;
+pub use picks::Picks;

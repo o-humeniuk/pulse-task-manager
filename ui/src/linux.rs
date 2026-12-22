@@ -115,6 +115,7 @@ impl App {
             .unwrap_or_default();
         self.scroll_max = hosts.len().max(names.len()).saturating_sub(n);
         self.view.offset = self.view.offset.min(self.scroll_max);
+        self.order = hosts.iter().map(|v| (v.key, vec![v.key])).collect();
         for (j, v) in hosts
             .iter()
             .skip(self.view.offset.min(hosts.len().saturating_sub(n)))
@@ -127,7 +128,7 @@ impl App {
                 p,
                 Hit::Row(v.key),
                 [x + 6., b + 2., left - 12., 34.],
-                self.selected == Some(v.key),
+                self.picks.contains(&v.key),
             );
             p.label(&v.name, [x + 16., b, left - 262., 38.], 14, c.fg);
             p.num(

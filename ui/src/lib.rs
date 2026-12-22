@@ -49,6 +49,8 @@ enum Hit {
     Close,
     Filter(usize),
     Mode(bool),
+    Fold(Key),
+    FoldAll,
     Sort(usize),
     Row(Key),
     Tab(usize),
@@ -86,7 +88,9 @@ struct App {
     s: Sample,
     hist: History,
     ins: Option<Inspector>,
-    selected: Option<Key>,
+    picks: Picks,
+    /// Rows of the visible table with the processes each one stands for.
+    order: Vec<(Key, Vec<Key>)>,
     tap: Option<(Key, Instant, Point)>,
     hits: Vec<(Rect, Hit)>,
     mouse: Point,
@@ -159,6 +163,11 @@ fn demo_sample(n: f64) -> Sample {
                 8 => "dotnet.exe".into(),
                 _ => format!("Studio {:02}.exe", i % 27),
             },
+            label: match i {
+                5 => "postgresql-x64-17".into(),
+                6 => "com.docker.service".into(),
+                _ => String::new(),
+            },
             app: i % 4 == 0,
             system: i % 7 == 0,
             eco: i % 3 == 0,
@@ -220,7 +229,8 @@ impl App {
             s: Sample::default(),
             hist: History::default(),
             ins: None,
-            selected: None,
+            picks: Picks::default(),
+            order: vec![],
             tap: None,
             hits: vec![],
             mouse: (-1., -1.),
@@ -251,6 +261,11 @@ impl App {
         {
             self.diag.record(&s, self.page == 4);
             self.hist.push(std::mem::replace(&mut self.s, s));
+            let live: std::collections::HashSet<_> =
+                self.s.processes.iter().map(|p| p.key).collect();
+            self.picks.retain(|k| live.contains(k));
+            self.tools.prune(&self.s.ports);
+            self.view.collapsed.retain(|k| live.contains(k));
             changed = true;
         }
         while let Ok(e) = self.rx.try_recv() {
@@ -338,6 +353,66 @@ impl App {
             ));
         });
     }
+    /// Ends the selected rows. A grouped row stands for all its processes.
+    fn end_picked(&mut self, h: HWND) {
+        // A selected row that is no longer listed must not be ended unseen.
+        let mut lines = vec![];
+        let mut keys = vec![];
+        for (key, members) in &self.order {
+            if !self.picks.contains(key) {
+                continue;
+            }
+            let Some(p) = self.s.processes.iter().find(|p| p.key == *key) else {
+                continue;
+            };
+            lines.push(if members.len() > 1 {
+                format!("{}  ×{}", p.name, members.len())
+            } else if p.label.is_empty() {
+                format!("{} (PID {})", p.name, key.pid)
+            } else {
+                format!("{} (PID {})  ·  {}", p.name, key.pid, p.label)
+            });
+            keys.extend(members);
+        }
+        self.end_all(h, lines, keys)
+    }
+    fn end_all(&mut self, h: HWND, mut lines: Vec<String>, keys: Vec<Key>) {
+        if keys.is_empty() {
+            return;
+        }
+        if self.demo {
+            self.show("Actions are disabled in demo mode");
+            return;
+        }
+        let hidden = lines.len().saturating_sub(12);
+        lines.truncate(12);
+        if hidden > 0 {
+            lines.push(format!("and {hidden} more"));
+        }
+        let title = if keys.len() == 1 {
+            "End this process?".into()
+        } else {
+            format!("End {} processes?", keys.len())
+        };
+        if !confirm(
+            h,
+            &format!(
+                "{title}\n\n{}\n\nUnsaved work may be lost.",
+                lines.join("\n")
+            ),
+        ) {
+            return;
+        }
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let message = match apply(&keys, Action::End) {
+                Ok(()) if keys.len() == 1 => "Process ended".into(),
+                Ok(()) => format!("{} processes ended", keys.len()),
+                Err(e) => e,
+            };
+            let _ = tx.send(Event::Notice(message));
+        });
+    }
     fn hit(&self) -> Option<Hit> {
         self.hits
             .iter()
@@ -360,7 +435,7 @@ impl App {
                     | Hit::Diag(Control::ShowMore)
             )
         ) {
-            self.selected = None
+            self.unselect()
         }
         self.tools.editing = false;
         self.focus = false;
@@ -446,6 +521,8 @@ impl App {
                 self.view.pro = pro;
                 self.view.offset = 0
             }
+            Hit::Fold(k) => self.fold(k),
+            Hit::FoldAll => self.fold_all(),
             Hit::Sort(n) => self.view.sort(n),
             Hit::Back => self.ins = None,
             Hit::RefreshInspector => {
@@ -458,13 +535,16 @@ impl App {
                 }
             }
             Hit::Row(k) => {
-                let double = self.tap.take().is_some_and(|(last, time, at)| {
-                    last == k
-                        && time.elapsed().as_millis() < unsafe { GetDoubleClickTime() } as u128
-                        && (at.0 - self.mouse.0).abs() <= 6.
-                        && (at.1 - self.mouse.1).abs() <= 6.
-                });
-                self.selected = Some(k);
+                let double = self
+                    .tap
+                    .take()
+                    .is_some_and(|(last, time, at)| last == k && repeated(time, at, self.mouse));
+                let (ctrl, shift) = modifiers();
+                let order: Vec<_> = self.order.iter().map(|r| r.0).collect();
+                self.picks.click(k, &order, ctrl, shift);
+                if ctrl || shift {
+                    return;
+                }
                 if double {
                     self.inspect(k)
                 } else {
@@ -504,8 +584,56 @@ impl App {
             }
         });
     }
+    fn fold(&mut self, key: Key) {
+        if !self.view.collapsed.remove(&key) {
+            self.view.collapsed.insert(key);
+        }
+        self.drop_hidden()
+    }
+    fn fold_all(&mut self) {
+        let open: Vec<_> = self
+            .view
+            .rows(&self.s.processes)
+            .iter()
+            .filter(|r| r.parent && r.hidden == 0)
+            .map(|r| r.p.key)
+            .collect();
+        if open.is_empty() {
+            self.view.collapsed.clear()
+        } else {
+            self.view.collapsed.extend(open);
+            self.view.offset = 0
+        }
+        self.drop_hidden()
+    }
+    /// Rows inside a collapsed branch must not stay selected unseen.
+    fn drop_hidden(&mut self) {
+        let rows = self.view.rows(&self.s.processes);
+        self.picks.retain(|k| rows.iter().any(|r| r.p.key == *k))
+    }
+    /// Left collapses a branch or moves to its parent. Right expands it.
+    fn fold_key(&mut self, open: bool) {
+        let Some(key) = self.picks.single().copied() else {
+            return;
+        };
+        let rows = self.view.rows(&self.s.processes);
+        let Some(i) = rows.iter().position(|r| r.p.key == key) else {
+            return;
+        };
+        let r = &rows[i];
+        if r.parent && (r.hidden > 0) == open {
+            self.fold(key)
+        } else if !open && let Some(up) = rows[..i].iter().rposition(|v| v.depth < r.depth) {
+            self.picks.click(rows[up].p.key, &[], false, false);
+            self.view.offset = self.view.offset.min(up)
+        }
+    }
+    fn unselect(&mut self) {
+        self.picks.clear();
+        self.tools.picks.clear();
+    }
     fn navigate(&mut self, n: usize) {
-        self.selected = None;
+        self.unselect();
         self.tap = None;
         self.tools.selection = None;
         if n == 4 {
@@ -539,14 +667,26 @@ impl App {
                     self.focus = false
                 } else {
                     self.ins = None;
-                    self.selected = None;
+                    self.unselect();
                 }
             }
-            VK_RETURN if !self.focus && self.ins.is_none() && self.selected.is_some() => {
-                if let Some(k) = self.selected {
+            VK_RETURN if !self.focus && self.ins.is_none() && self.picks.single().is_some() => {
+                if let Some(k) = self.picks.single().copied() {
                     self.inspect(k)
                 }
             }
+            VK_DELETE if !self.focus => {
+                if self.tools.selection.is_some() {
+                    self.tool(h, Tool::Stop(endpoint::Stop::End))
+                } else if self.ins.is_some() {
+                    self.execute(h, Action::End, false)
+                } else if self.page == 2 && !self.tools.files {
+                    self.end_ports(h)
+                } else {
+                    self.end_picked(h)
+                }
+            }
+            VK_RETURN if !self.focus && self.page == 2 && !self.tools.files => self.open_port(),
             VK_RETURN if self.run => self.launch(),
             VK_RETURN if self.focus && self.tools.editing => {
                 self.focus = false;
@@ -555,7 +695,7 @@ impl App {
             }
             VK_RETURN => self.focus = false,
             VK_K if ctrl => {
-                self.selected = None;
+                self.unselect();
                 self.focus = true;
                 self.run = false;
                 self.ins = None;
@@ -575,6 +715,15 @@ impl App {
                     self.edit().push_str(&s);
                     self.view.offset = 0;
                 }
+            }
+            VK_LEFT | VK_RIGHT
+                if !self.focus
+                    && self.page == 0
+                    && self.view.pro
+                    && self.view.query.trim().is_empty()
+                    && self.ins.is_none() =>
+            {
+                self.fold_key(k == VK_RIGHT)
             }
             VK_DOWN => self.scroll(1),
             VK_UP => self.scroll(-1),
@@ -619,6 +768,7 @@ impl App {
             }) {
                 p.begin(self.theme);
                 self.hits.clear();
+                self.order.clear();
                 self.screen(&mut p);
                 if p.end() {
                     self.painter = Some(p)
@@ -650,6 +800,17 @@ fn clipboard(h: HWND) -> Option<String> {
         CloseClipboard();
         out
     }
+}
+/// Whether Ctrl and Shift are held.
+fn modifiers() -> (bool, bool) {
+    let held = |key: u16| unsafe { GetKeyState(key as i32) } < 0;
+    (held(VK_CONTROL), held(VK_SHIFT))
+}
+/// Whether a click follows the previous one closely enough for a double-click.
+fn repeated(time: Instant, at: Point, now: Point) -> bool {
+    time.elapsed().as_millis() < unsafe { GetDoubleClickTime() } as u128
+        && (at.0 - now.0).abs() <= 6.
+        && (at.1 - now.1).abs() <= 6.
 }
 fn confirm(h: HWND, msg: &str) -> bool {
     unsafe {

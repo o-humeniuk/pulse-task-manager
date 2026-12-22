@@ -290,7 +290,8 @@ impl App {
             left += cols[i];
         }
         let query = self.view.query.to_lowercase();
-        let matches: Vec<_> = self
+        let port = port_pattern(&query);
+        let found: Vec<_> = self
             .diag
             .report
             .rows
@@ -303,16 +304,21 @@ impl App {
                     || !query.is_empty())
                     && (tab == 0 || r.kind.is_some())
                     && (query.is_empty()
-                        || r.bindings.iter().any(|v| format!(":{v}") == query)
-                        || r.name.to_lowercase().contains(&query)
-                        || r.key.pid.to_string().contains(&query)
-                        || r.kind.is_some_and(|k| k.to_lowercase().contains(&query)));
+                        || port.is_some_and(|q| r.bindings.iter().any(|&v| port_matches(q, v)))
+                        || matches(&query, &r.name.to_lowercase())
+                        || matches(&query, &r.key.pid.to_string())
+                        || r.kind.is_some_and(|k| matches(&query, &k.to_lowercase())));
                 keep.then_some(i)
             })
             .collect();
-        self.scroll_max = matches.len().saturating_sub(n);
+        self.scroll_max = found.len().saturating_sub(n);
         self.view.offset = self.view.offset.min(self.scroll_max);
-        for (j, &i) in matches.iter().skip(self.view.offset).take(n).enumerate() {
+        self.order = found
+            .iter()
+            .map(|&i| self.diag.report.rows[i].key)
+            .map(|key| (key, vec![key]))
+            .collect();
+        for (j, &i) in found.iter().skip(self.view.offset).take(n).enumerate() {
             let y = top + j as f32 * height;
             let key = self.diag.report.rows[i].key;
             p.line((x + 1., y), (x + w - 1., y), c.edge, 0.7);
@@ -320,7 +326,7 @@ impl App {
                 p,
                 Hit::Row(key),
                 [x + 4., y + 1., w - 8., height - 2.],
-                self.selected == Some(key),
+                self.picks.contains(&key),
             );
             let r = &self.diag.report.rows[i];
             let mut label_width = cols[0] - 20.;
@@ -393,10 +399,10 @@ impl App {
                 a += width;
             }
         }
-        if matches.is_empty() {
+        if found.is_empty() {
             p.center("No matching processes", [x, top, w, 72.], 14, c.sub)
         }
-        self.bar(p, x + w, top, n, matches.len(), self.view.offset);
+        self.bar(p, x + w, top, n, found.len(), self.view.offset);
         let note = if tab == 1 {
             "VM totals may include multiple workloads."
         } else {
@@ -416,7 +422,7 @@ impl App {
             );
             p.label(note, [x + 178., p.h - 40., w - 283., 34.], 13, c.sub);
             p.num(
-                &format!("{} rows", matches.len()),
+                &format!("{} rows", found.len()),
                 [x + w - 100., p.h - 40., 98., 32.],
                 14,
                 c.sub,

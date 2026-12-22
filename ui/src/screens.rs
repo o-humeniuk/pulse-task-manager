@@ -346,6 +346,17 @@ impl App {
             )
         }
         let rows = self.view.rows(&self.s.processes);
+        let folding = self.view.pro && self.view.query.trim().is_empty();
+        if folding {
+            let open = rows.iter().any(|r| r.parent && r.hidden == 0);
+            self.btn(
+                p,
+                Hit::FoldAll,
+                [x + w - 249., 222., 100., 33.],
+                if open { "Collapse all" } else { "Expand all" },
+                false,
+            );
+        }
         let y = 272.;
         let top = y + 40.;
         let n = ((p.h - top - 45.) / 38.).max(1.) as usize;
@@ -380,6 +391,7 @@ impl App {
         }
         self.scroll_max = rows.len().saturating_sub(n);
         self.view.offset = self.view.offset.min(self.scroll_max);
+        self.order = rows.iter().map(|r| (r.p.key, r.members.clone())).collect();
         for (j, r) in rows.iter().skip(self.view.offset).take(n).enumerate() {
             let y = top + 38. * j as f32;
             let t = &r.p;
@@ -388,11 +400,25 @@ impl App {
                 p,
                 Hit::Row(t.key),
                 [x + 4., y + 2., w - 8., 34.],
-                self.selected == Some(t.key),
+                self.picks.contains(&t.key),
             );
             let depth = r.depth.min(5) as f32 * 11.;
-            let start = x + 14. + depth;
-            if r.depth > 0 {
+            // The tree needs room for an arrow in front of every icon.
+            let start = x + 14. + depth + if folding { 14. } else { 0. };
+            if folding && r.parent {
+                let arrow = [start - 21., y + 2., 20., 34.];
+                self.hits.push((arrow, Hit::Fold(t.key)));
+                let ink = if inside(arrow, self.mouse) {
+                    c.fg
+                } else {
+                    c.sub
+                };
+                if r.hidden > 0 {
+                    p.path(start - 12., y + 15., &[(0, 0), (4, 4), (0, 8)], ink)
+                } else {
+                    p.path(start - 14., y + 17., &[(0, 0), (4, 4), (8, 0)], ink)
+                }
+            } else if r.depth > 0 {
                 p.path(start - 9., y + 11., &[(0, 0), (0, 9), (6, 9)], c.sub)
             }
             let initials = t
@@ -409,9 +435,14 @@ impl App {
             } else {
                 t.key.pid.to_string()
             };
+            let name = if r.hidden > 0 {
+                format!("{}   +{}", t.name, r.hidden)
+            } else {
+                t.name.clone()
+            };
             p.label(
-                &t.name,
-                [start + 34., y, widths[0] - 52. - depth - pid_width, 38.],
+                &name,
+                [start + 34., y, x + widths[0] - pid_width - start - 38., 38.],
                 14,
                 c.fg,
             );
@@ -469,8 +500,8 @@ impl App {
         }
         p.label(
             &format!(
-                "{} {}    ·    Double-click to inspect",
-                rows.len(),
+                "{} {}    ·    Double-click to inspect    ·    Del to end",
+                rows.iter().map(|r| 1 + r.hidden).sum::<usize>(),
                 if self.view.pro { "processes" } else { "groups" }
             ),
             [x + 3., p.h - 39., 320., 34.],
@@ -507,7 +538,25 @@ impl App {
     }
 
     pub(super) fn quick_info(&mut self, p: &mut Paint, x: f32, w: f32) -> bool {
-        let Some(key) = self.selected else {
+        if self.picks.keys().len() > 1 {
+            let c = p.c;
+            let r = [x, p.h - 40., w, 38.];
+            p.fill(r, 7., c.panel, true);
+            p.label(
+                &format!("{} rows selected", self.picks.keys().len()),
+                [x + 12., r[1], 200., 38.],
+                -14,
+                c.fg,
+            );
+            p.num(
+                "Del to end  ·  Esc to clear",
+                [x + 212., r[1], w - 226., 38.],
+                12,
+                c.sub,
+            );
+            return true;
+        }
+        let Some(key) = self.picks.single().copied() else {
             return false;
         };
         let Some(t) = self.s.processes.iter().find(|t| t.key == key) else {

@@ -29,6 +29,8 @@ pub struct Key {
 pub struct Process {
     pub key: Key,
     pub name: String,
+    /// Java application or Windows service names. Empty if unknown.
+    pub label: String,
     pub parent: u32,
     pub app: bool,
     pub system: bool,
@@ -355,6 +357,7 @@ pub struct Sampler {
     last: Option<(u64, u64, u64, Instant)>,
     prior: HashMap<Key, (u64, Option<u64>)>,
     counters: Counters,
+    names: names::Names,
 }
 impl Default for Sampler {
     fn default() -> Self {
@@ -362,6 +365,7 @@ impl Default for Sampler {
             last: None,
             prior: HashMap::new(),
             counters: Counters::new(),
+            names: names::Names::default(),
         }
     }
 }
@@ -414,6 +418,7 @@ impl Sampler {
             };
             let mut valid = Process32FirstW(snap.0, &mut row);
             let mut next = HashMap::new();
+            self.names.refresh();
             while valid != 0 {
                 let pid = row.th32ProcessID;
                 let mut p = Process {
@@ -461,9 +466,12 @@ impl Sampler {
                     }
                     next.insert(p.key, (cpu, io));
                 }
+                p.label = self.names.label(&p);
                 s.processes.push(p);
                 valid = Process32NextW(snap.0, &mut row);
             }
+            self.names.inherit(&mut s.processes);
+            self.names.retain(|k| next.contains_key(k));
             self.prior = next;
             s
         }
@@ -479,6 +487,7 @@ mod actions;
 pub mod docker;
 pub mod endpoint;
 pub mod history;
+mod names;
 pub mod pressure;
 pub mod wsl;
 pub use actions::*;
