@@ -356,7 +356,11 @@ impl App {
         };
         p.fill([x, y, w, p.h - y - 42.], 12., c.panel, true);
         let mut left = x;
-        for (i, &width) in widths.iter().enumerate() {
+        let pid_width = 64.;
+        for (i, width) in [(0, widths[0] - pid_width), (PID_COLUMN, pid_width)]
+            .into_iter()
+            .chain(widths.iter().copied().enumerate().skip(1))
+        {
             let r = [left + 3., y + 4., width - 6., 32.];
             self.area(p, Hit::Sort(i), r, false);
             let arrow = if self.view.col != i {
@@ -400,21 +404,23 @@ impl App {
                 .to_string();
             p.fill([start, y + 7., 24., 24.], 6., c.hover, false);
             p.center(&initials, [start, y + 7., 24., 24.], -12, c.fg);
-            let suffix = if self.view.pro {
-                format!("{}", t.key.pid)
-            } else if r.members.len() > 1 {
+            let suffix = if r.members.len() > 1 {
                 format!("×{}", r.members.len())
             } else {
-                String::new()
+                t.key.pid.to_string()
             };
-            let sw = if suffix.is_empty() { 0. } else { 52. };
             p.label(
                 &t.name,
-                [start + 34., y, widths[0] - 52. - depth - sw, 38.],
+                [start + 34., y, widths[0] - 52. - depth - pid_width, 38.],
                 14,
                 c.fg,
             );
-            p.num(&suffix, [x + widths[0] - sw - 3., y, sw, 38.], 12, c.sub);
+            p.num(
+                &suffix,
+                [x + widths[0] - pid_width, y, pid_width - 12., 38.],
+                12,
+                c.sub,
+            );
             let mut a = x + widths[0];
             p.label(
                 status(t),
@@ -526,7 +532,7 @@ impl App {
                 bytes(t.memory, false)
             ),
             [x + w - 487., r[1], 375., 38.],
-            14,
+            12,
             c.sub,
         );
         self.btn(
@@ -549,12 +555,7 @@ impl App {
             self.ins = Some(ins);
             return;
         };
-        p.label(
-            &format!("{}   ·   PID {}", t.name, key.pid),
-            [x + 102., 78., w - 105., 38.],
-            18,
-            c.fg,
-        );
+        p.process_title(&t.name, key.pid, [x + 102., 78., w - 105., 38.]);
         let left = w - 294.;
         let d = &ins.details;
         let restricted = key.pid <= 4
@@ -689,8 +690,8 @@ impl App {
             .enumerate()
             {
                 let b = y + 6. + i as f32 * 38.;
-                p.label(title, [x + 16., b, 104., 38.], 14, c.sub);
-                p.label(val, [x + 122., b, left - 135., 38.], 15, c.fg);
+                p.label(title, [x + 16., b, 104., 38.], 13, c.sub);
+                p.label(val, [x + 122., b, left - 135., 38.], 14, c.fg);
             }
             if !endpoints.is_empty() && y + 174. < p.h {
                 self.btn(
@@ -718,12 +719,7 @@ impl App {
                     .filter(|v| v.name.eq_ignore_ascii_case(&t.name))
                     .map(|v| {
                         group.push(v.key);
-                        format!(
-                            "PID {}     {}     {}",
-                            v.key.pid,
-                            v.name,
-                            bytes(v.memory, false)
-                        )
+                        format!("{}     {}", v.name, bytes(v.memory, false))
                     })
                     .collect(),
             };
@@ -764,7 +760,17 @@ impl App {
                     self.area(p, Hit::Member(k), r, k == key);
                 }
                 p.line((r[0], r[1]), (r[0] + r[2], r[1]), c.edge, 0.6);
-                p.label(s, [r[0] + 9., r[1], r[2] - 18., 38.], 15, c.fg);
+                let mut start = r[0] + 9.;
+                if let Some(k) = group.get(j) {
+                    p.num(
+                        &format!("PID {}", k.pid),
+                        [start, r[1], 84., 38.],
+                        12,
+                        c.sub,
+                    );
+                    start += 98.;
+                }
+                p.label(s, [start, r[1], r[0] + r[2] - start - 9., 38.], 14, c.fg);
             }
             if lines.is_empty() {
                 p.center(

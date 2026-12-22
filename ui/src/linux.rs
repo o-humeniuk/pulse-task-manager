@@ -91,13 +91,20 @@ impl App {
         let left = (w - 14.) * 0.59;
         let right = w - left - 14.;
         let a = x + left + 14.;
-        let n = ((p.h - 369.) / 58.).floor().max(1.) as usize;
+        let n = ((p.h - 369.) / 38.).floor().max(1.) as usize;
         for (a, width, label) in [
             (x, left, "Windows processes"),
             (a, right, "Running distributions"),
         ] {
             p.fill([a, 264., width, p.h - 309.], 11., c.panel, true);
-            p.label(label, [a + 16., 273., width - 32., 35.], 16, c.fg);
+            p.label(label, [a + 16., 273., width - 32., 35.], -12, c.sub);
+        }
+        for (label, offset, width) in [
+            ("PID", 241., 62.),
+            ("CPU", 172., 65.),
+            ("Memory", 100., 84.),
+        ] {
+            p.num(label, [x + left - offset, 273., width, 35.], 13, c.sub);
         }
         let names = self
             .linux
@@ -114,36 +121,31 @@ impl App {
             .take(n)
             .enumerate()
         {
-            let b = 317. + 58. * j as f32;
+            let b = 317. + 38. * j as f32;
             p.line((x + 8., b), (x + left - 8., b), c.edge, 0.8);
             self.area(
                 p,
                 Hit::Row(v.key),
-                [x + 6., b + 2., left - 12., 54.],
+                [x + 6., b + 2., left - 12., 34.],
                 self.selected == Some(v.key),
             );
-            p.label(&v.name, [x + 16., b + 4., left - 172., 25.], 15, c.fg);
-            p.label(
-                &format!("PID {}", v.key.pid),
-                [x + 16., b + 29., left - 172., 23.],
-                14,
+            p.label(&v.name, [x + 16., b, left - 262., 38.], 14, c.fg);
+            p.num(
+                &v.key.pid.to_string(),
+                [x + left - 241., b, 62., 38.],
+                12,
                 c.sub,
             );
-            p.num(
-                &percent(v.cpu),
-                [x + left - 152., b + 4., 135., 25.],
-                15,
-                c.fg,
-            );
+            p.num(&percent(v.cpu), [x + left - 172., b, 65., 38.], 13, c.fg);
             p.num(
                 &bytes(v.memory, false),
-                [x + left - 152., b + 29., 135., 23.],
-                14,
-                c.sub,
-            )
+                [x + left - 100., b, 84., 38.],
+                13,
+                c.fg,
+            );
         }
         if hosts.is_empty() {
-            p.center("No WSL host detected", [x, 322., left, 56.], 15, c.sub)
+            p.center("No WSL host detected", [x, 322., left, 56.], 14, c.sub)
         }
         for (j, v) in names
             .iter()
@@ -151,9 +153,9 @@ impl App {
             .take(n)
             .enumerate()
         {
-            let b = 317. + 58. * j as f32;
+            let b = 317. + 38. * j as f32;
             p.line((a + 8., b), (a + right - 8., b), c.edge, 0.8);
-            p.label(v, [a + 16., b, right - 32., 58.], 15, c.fg);
+            p.label(v, [a + 16., b, right - 32., 38.], 14, c.fg);
         }
         if names.is_empty() {
             let note = match &self.linux.listed {
@@ -161,7 +163,7 @@ impl App {
                 Some(Err(_)) => "Not available",
                 None => "Select List running distros",
             };
-            p.center(note, [a + 4., 322., right - 8., 52.], 15, c.sub);
+            p.center(note, [a + 4., 322., right - 8., 52.], 14, c.sub);
         }
         if !self.quick_info(p, x, w) {
             let age = self

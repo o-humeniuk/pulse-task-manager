@@ -351,11 +351,11 @@ impl App {
                 let (k, name) = self.tools.holders[self.view.offset + i].clone();
                 let y = 225. + 54. * i as f32;
                 p.fill([x, y, w, 49.], 8., c.panel, true);
-                p.label(&name, [x + 15., y, w - 394., 49.], -14, c.fg);
+                p.label(&name, [x + 15., y, w - 394., 49.], 14, c.fg);
                 p.num(
                     &format!("PID {}", k.pid),
                     [x + w - 372., y, 100., 49.],
-                    13,
+                    12,
                     c.sub,
                 );
                 for (j, title) in ["Release lock", "End process"].iter().enumerate() {
@@ -404,21 +404,24 @@ impl App {
             self.tools.listening,
         );
         let y = 181.;
-        let top = y + 44.;
-        let rh = 60.;
+        let top = y + 40.;
+        let rh = 46.;
         let n = ((p.h - top - 46.) / rh).max(1.) as usize;
         p.fill([x, y, w, p.h - y - 42.], 11., c.panel, true);
+        let flexible = w - 340.;
         let widths = [
-            (w - 315.) * 0.37,
-            86.,
-            120.,
-            (w - 315.) * 0.31,
-            (w - 315.) * 0.32,
-            109.,
+            flexible * 0.37,
+            62.,
+            64.,
+            108.,
+            flexible * 0.31,
+            flexible * 0.32,
+            106.,
         ];
         let mut left = x;
         for (i, (title, sort)) in [
             ("Process", 0),
+            ("PID", 1),
             ("Port", 3),
             ("State", 5),
             ("Local host", 4),
@@ -428,7 +431,7 @@ impl App {
         .into_iter()
         .enumerate()
         {
-            let r = [left + 2., y + 4., widths[i] - 4., 36.];
+            let r = [left + 2., y + 4., widths[i] - 4., 32.];
             if sort != 7 {
                 self.area(p, Hit::Tool(Tool::Sort(sort)), r, false);
             }
@@ -439,12 +442,12 @@ impl App {
             } else {
                 " ↑"
             };
-            p.label(
-                &format!("{title}{arrow}"),
-                [left + 12., y, widths[i] - 13., 44.],
-                -14,
-                c.fg,
-            );
+            let text = format!("{title}{arrow}");
+            if sort == 1 {
+                p.num(&text, [left, y, widths[i] - 10., 40.], 13, c.sub);
+            } else {
+                p.label(&text, [left + 12., y, widths[i] - 13., 40.], -12, c.sub);
+            }
             left += widths[i];
         }
         let rows = self.port_rows();
@@ -476,10 +479,16 @@ impl App {
                 [x + 4., y + 2., w - 8., rh - 4.],
                 false,
             );
-            let mut a = x + 12.;
+            p.label(&s.name, [x + 12., y, widths[0] - 16., rh], 14, c.fg);
+            p.num(
+                &v.pid.to_string(),
+                [x + widths[0], y, widths[1] - 10., rh],
+                12,
+                c.sub,
+            );
+            let mut a = x + widths[0] + widths[1] + 12.;
             let (remote, remote_port) = v.remote.rsplit_once(':').unwrap_or(("—", ""));
             let lines = [
-                (s.name.clone(), format!("PID {}", v.pid)),
                 (v.number.to_string(), v.protocol.clone()),
                 (
                     v.state.clone(),
@@ -501,21 +510,17 @@ impl App {
                 ),
             ];
             for (i, (primary, secondary)) in lines.iter().enumerate() {
-                p.label(
-                    primary,
-                    [a, y + 5., widths[i] - 16., 25.],
-                    if i == 1 { 17 } else { 15 },
-                    c.fg,
-                );
-                p.label(secondary, [a, y + 30., widths[i] - 15., 24.], 14, c.sub);
-                a += widths[i];
+                let width = widths[i + 2];
+                p.label(primary, [a, y + 2., width - 14., 22.], 14, c.fg);
+                p.label(secondary, [a, y + 23., width - 14., 19.], 12, c.sub);
+                a += width;
             }
-            let r = [x + w - 105., y + 12., 94., 36.];
+            let r = [x + w - 100., y + 8., 88., 30.];
             if s.can_stop() {
                 p.fill(r, 7., c.soft, true);
-                p.center("Stop app…", r, -14, c.warn)
+                p.center("Stop app…", r, -13, c.warn)
             } else {
-                p.center("Details", r, 14, c.sub)
+                p.center("Details", r, 13, c.sub)
             }
         }
         self.tools.shown = shown;
@@ -539,7 +544,7 @@ impl App {
                 "{len} endpoints    ·    Select a row for details    ·    Search :3000 or pid:1234"
             ),
             [x, p.h - 41., w, 34.],
-            14,
+            12,
             c.sub,
         );
     }
@@ -556,13 +561,8 @@ impl App {
             "‹   All ports",
             true,
         );
-        p.label(
-            &format!("{}   ·   PID {}", s.name, v.pid),
-            [x + 145., 77., w - 145., 40.],
-            18,
-            c.fg,
-        );
-        p.fill([x, 130., w, 213.], 12., c.panel, true);
+        p.process_title(&s.name, v.pid, [x + 145., 77., w - 149., 40.]);
+        p.fill([x, 130., w, 172.], 12., c.panel, true);
         for (i, (title, value)) in [
             ("Local endpoint", v.endpoint()),
             ("Binding", v.scope().to_string()),
@@ -579,14 +579,9 @@ impl App {
         .iter()
         .enumerate()
         {
-            let y = 143. + 47. * i as f32;
-            p.label(title, [x + 22., y, 166., 44.], 15, c.sub);
-            p.label(
-                value,
-                [x + 196., y, w - 214., 44.],
-                if value.len() > 42 { 15 } else { 17 },
-                c.fg,
-            );
+            let y = 140. + 38. * i as f32;
+            p.label(title, [x + 18., y, 142., 38.], 13, c.sub);
+            p.label(value, [x + 164., y, w - 182., 38.], 14, c.fg);
         }
         let alive = self.s.processes.iter().any(|p| p.key == s.key) && self.s.ports.contains(v);
         let note = if self.tools.stopping {
@@ -600,7 +595,7 @@ impl App {
         } else {
             "Stopping this process closes all its connections and can interrupt other work."
         };
-        p.label(note, [x + 4., 353., w - 8., 43.], 15, c.fg);
+        p.label(note, [x + 4., 309., w - 8., 36.], 13, c.sub);
         if alive && s.can_stop() && !self.tools.stopping && !self.demo {
             for (j, (title, action)) in [
                 ("Ask app to close", endpoint::Stop::Close),
@@ -609,15 +604,15 @@ impl App {
             .into_iter()
             .enumerate()
             {
-                let r = [x + j as f32 * 199., 412., 188., 43.];
+                let r = [x + j as f32 * 167., 355., 156., 36.];
                 p.fill(r, 8., c.panel, true);
                 self.area(p, Hit::Tool(Tool::Stop(action)), r, false);
-                p.center(title, r, 15, if j == 0 { c.fg } else { c.red })
+                p.center(title, r, -13, if j == 0 { c.fg } else { c.red })
             }
             p.label(
                 "For a headless development server, End process stops the selected PID.",
-                [x, 464., w, 31.],
-                14,
+                [x, 398., w, 31.],
+                12,
                 c.sub,
             );
         }

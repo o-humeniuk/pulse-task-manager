@@ -183,7 +183,7 @@ impl App {
         }
         let widths = [w - 574., 86., 142., 132., 142., 72.];
         let y = 232.;
-        let n = ((p.h - y - 92.) / 56.).floor().max(1.) as usize;
+        let n = ((p.h - y - 92.) / 46.).floor().max(1.) as usize;
         p.fill([x, y, w, p.h - y - 44.], 11., c.panel, true);
         let mut a = x;
         for (i, title) in [
@@ -206,7 +206,7 @@ impl App {
             };
             let r = [a + 2., y + 4., widths[i] - 4., 32.];
             self.area(p, Hit::DockerSort(i), r, false);
-            p.center(&format!("{title}{arrow}"), r, -13, c.sub);
+            p.center(&format!("{title}{arrow}"), r, -12, c.sub);
             a += widths[i];
         }
         let q = self.view.query.to_lowercase();
@@ -219,31 +219,31 @@ impl App {
         self.scroll_max = rows.len().saturating_sub(n);
         self.view.offset = self.view.offset.min(self.scroll_max);
         for (j, v) in rows.iter().skip(self.view.offset).take(n).enumerate() {
-            let t = y + 40. + 56. * j as f32;
+            let t = y + 40. + 46. * j as f32;
             p.line((x + 1., t), (x + w - 1., t), c.edge, 0.7);
-            p.label(&v.name, [x + 14., t + 3., widths[0] - 21., 25.], -14, c.fg);
+            p.label(&v.name, [x + 14., t + 2., widths[0] - 21., 22.], 14, c.fg);
             p.label(
                 &v.id[..12],
-                [x + 14., t + 26., widths[0] - 20., 23.],
+                [x + 14., t + 23., widths[0] - 20., 19.],
                 12,
                 c.sub,
             );
             let mut a = x + widths[0];
             p.num(
                 &percent(Some(v.cpu)),
-                [a, t, widths[1] - 13., 56.],
-                14,
+                [a, t, widths[1] - 13., 46.],
+                13,
                 c.fg,
             );
             a += widths[1];
             for (i, text) in [&v.memory, &v.net, &v.io].iter().enumerate() {
                 let (first, second) = text.split_once('/').unwrap_or((text, ""));
                 let cell = widths[i + 2];
-                p.num(first.trim(), [a, t + 5., cell - 20., 23.], 14, c.fg);
-                p.num(second.trim(), [a, t + 28., cell - 20., 21.], 13, c.sub);
+                p.num(first.trim(), [a, t + 2., cell - 20., 22.], 13, c.fg);
+                p.num(second.trim(), [a, t + 23., cell - 20., 19.], 12, c.sub);
                 a += cell;
             }
-            p.num(&v.pids, [a, t, 58., 56.], 14, c.fg)
+            p.num(&v.pids, [a, t, 58., 46.], 12, c.sub)
         }
         if rows.is_empty() {
             p.center("No matching containers", [x, y + 54., w, 66.], 14, c.sub)

@@ -49,7 +49,7 @@ impl Colors {
     pub fn new(t: Theme) -> Self {
         let [bg, panel, hover, edge, fg, sub, eco, warn, red, soft] = if t == Theme::Dark {
             [
-                0x111214, 0x191b1e, 0x2b2e33, 0x303337, 0xf2f3f5, 0xc1c6ce, 0x70d5a3, 0xffb66b,
+                0x111214, 0x191b1e, 0x2b2e33, 0x303337, 0xd5d8dc, 0xa7adb6, 0x70d5a3, 0xffb66b,
                 0xff8386, 0x202327,
             ]
         } else {
@@ -162,6 +162,15 @@ impl Paint {
                 self.rt.DrawRoundedRectangle(&rr, &self.brush, 1., None);
             }
         }
+    }
+    pub fn process_title(&mut self, name: &str, pid: u32, [x, y, w, h]: Rect) {
+        self.label(name, [x, y, w - 114., h], -14, self.c.fg);
+        self.num(
+            &format!("PID {pid}"),
+            [x + w - 110., y, 110., h],
+            12,
+            self.c.sub,
+        );
     }
     pub fn label(&mut self, s: &str, r: Rect, size: i32, c: u32) {
         self.text(s, r, size, c, 0)

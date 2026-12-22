@@ -95,7 +95,7 @@ impl App {
                 d.descending = if d.col == col {
                     !d.descending
                 } else {
-                    col != 0
+                    col != 0 && col != PID_COLUMN
                 };
                 d.col = col;
                 d.report.sort(col, d.descending)
@@ -121,8 +121,8 @@ impl App {
         self.btn(
             p,
             Hit::ToggleDiagnostics,
-            [x + 373., 78., 126., 34.],
-            "‹ Back   Ctrl+D",
+            [x + 373., 78., 78., 34.],
+            "‹ Back",
             false,
         );
         if tab == 3 {
@@ -236,33 +236,45 @@ impl App {
         let y = 305.;
         let header = 38.;
         let top = y + header;
-        let height = 58.;
+        let height = if tab == 1 || self.diag.show_more {
+            46.
+        } else {
+            38.
+        };
         let n = ((p.h - top - 45.) / height).floor().max(1.) as usize;
-        let unit = if w < 860. { 0.94 } else { 1.07 };
+        let unit = if w < 860. { 0.93 } else { 1.03 };
         let cols = [
-            w - 565. * unit,
-            89. * unit,
-            89. * unit,
-            95. * unit,
-            101. * unit,
-            105. * unit,
+            w - 580. * unit,
+            68. * unit,
+            84. * unit,
+            72. * unit,
             86. * unit,
+            96. * unit,
+            96. * unit,
+            78. * unit,
         ];
         p.fill([x, y, w, p.h - y - 43.], 12., c.panel, true);
         let mut left = x;
-        for (i, title) in [
-            "Process", "CPU avg", "Peak", "RAM", "Δ RAM", "I/O avg", "Threads",
+        for (i, (title, sort)) in [
+            ("Process", 0),
+            ("PID", PID_COLUMN),
+            ("CPU avg", 1),
+            ("Peak", 2),
+            ("RAM", 3),
+            ("Δ RAM", 4),
+            ("I/O avg", 5),
+            ("Threads", 6),
         ]
-        .iter()
+        .into_iter()
         .enumerate()
         {
             self.area(
                 p,
-                Hit::Diag(Control::Sort(i)),
+                Hit::Diag(Control::Sort(sort)),
                 [left + 2., y + 3., cols[i] - 4., header - 6.],
                 false,
             );
-            let arrow = if self.diag.col != i {
+            let arrow = if self.diag.col != sort {
                 ""
             } else if self.diag.descending {
                 " ↓"
@@ -271,9 +283,9 @@ impl App {
             };
             let text = format!("{title}{arrow}");
             if i == 0 {
-                p.label(&text, [left + 14., y, cols[i] - 18., header], -14, c.fg)
+                p.label(&text, [left + 14., y, cols[i] - 18., header], -12, c.sub)
             } else {
-                p.num(&text, [left, y, cols[i] - 10., header], 14, c.fg)
+                p.num(&text, [left, y, cols[i] - 10., header], 13, c.sub)
             }
             left += cols[i];
         }
@@ -311,12 +323,6 @@ impl App {
                 self.selected == Some(key),
             );
             let r = &self.diag.report.rows[i];
-            p.label(&r.name, [x + 14., y + 4., cols[0] - 22., 26.], 16, c.fg);
-            let suffix = if r.samples == 0 {
-                "   ·   Restricted".to_owned()
-            } else {
-                r.kind.map(|k| format!("   ·   {k}")).unwrap_or_default()
-            };
             let mut label_width = cols[0] - 20.;
             if !r.bindings.is_empty() {
                 let port = if r.bindings.len() == 1 {
@@ -324,8 +330,13 @@ impl App {
                 } else {
                     format!(":{} +{}", r.bindings[0], r.bindings.len() - 1)
                 };
-                let width = if r.bindings.len() == 1 { 64. } else { 97. };
-                let rect = [x + cols[0] - width - 5., y + 30., width, 24.];
+                let width = if r.bindings.len() == 1 { 52. } else { 82. };
+                let rect = [
+                    x + cols[0] - width - 5.,
+                    y + (height - 24.) * 0.5,
+                    width,
+                    24.,
+                ];
                 self.hits.push((rect, Hit::Diag(Control::Ports(key))));
                 p.fill(
                     rect,
@@ -337,29 +348,28 @@ impl App {
                     },
                     false,
                 );
-                p.center(&port, rect, -14, c.fg);
+                p.center(&port, rect, -12, c.fg);
                 label_width -= width + 3.;
             }
-            let info = format!("PID {}{suffix}", key.pid);
-            p.label(
-                if (info.len() as f32) * 7. > label_width {
-                    ""
-                } else {
-                    &info
-                },
-                [x + 14., y + 29., label_width, 24.],
-                14,
+            let detail = if r.samples == 0 {
+                Some("Restricted")
+            } else {
+                r.kind
+            };
+            let name_rect = if let Some(detail) = detail.filter(|_| height > 38.) {
+                p.label(detail, [x + 14., y + 23., label_width, 19.], 12, c.sub);
+                [x + 14., y + 2., label_width, 22.]
+            } else {
+                [x + 14., y, label_width, height]
+            };
+            p.label(&r.name, name_rect, 14, c.fg);
+            p.num(
+                &key.pid.to_string(),
+                [x + cols[0], y, cols[1] - 10., height],
+                12,
                 c.sub,
             );
-            if (info.len() as f32) * 7. > label_width {
-                p.label(
-                    &format!("PID {}", key.pid),
-                    [x + 14., y + 29., label_width, 24.],
-                    14,
-                    c.sub,
-                )
-            }
-            let mut a = x + cols[0];
+            let mut a = x + cols[0] + cols[1];
             for (idx, value) in [
                 percent(r.avg),
                 percent(r.peak),
@@ -371,7 +381,7 @@ impl App {
             .iter()
             .enumerate()
             {
-                let width = cols[idx + 1];
+                let width = cols[idx + 2];
                 let ink = if idx == 3 && r.growth >= Some(128. * MIB) {
                     c.warn
                 } else if value == "—" {
@@ -379,12 +389,7 @@ impl App {
                 } else {
                     c.fg
                 };
-                p.num(
-                    value,
-                    [a, y, width - 9., height],
-                    if w < 860. { 14 } else { 16 },
-                    ink,
-                );
+                p.num(value, [a, y, width - 9., height], 13, ink);
                 a += width;
             }
         }
