@@ -2,6 +2,7 @@ mod containers;
 mod linux;
 use linux::Linux;
 mod diagnostics;
+mod instance;
 mod paint;
 use containers::Containers;
 use diagnostics::{Control, Diagnostics};
@@ -809,6 +810,9 @@ pub fn run() {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance = GetModuleHandleW(null());
         let name = wide("PulseWindow");
+        let Some(startup) = instance::Startup::acquire(&name) else {
+            return;
+        };
         let class = WNDCLASSW {
             hInstance: instance,
             hIcon: LoadIconW(instance, std::ptr::without_provenance::<u16>(1)),
@@ -841,6 +845,7 @@ pub fn run() {
         APP.with(|a| a.replace(Some(App::new())));
         SetTimer(h, 1, 150, None);
         ShowWindow(h, SW_SHOW);
+        drop(startup);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
