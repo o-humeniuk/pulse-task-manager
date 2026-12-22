@@ -48,6 +48,14 @@ pub(super) struct Tools {
     reverse: bool,
     quick: u16,
 }
+impl Tools {
+    pub(super) fn port_filter(&mut self) {
+        self.selection = None;
+        self.files = false;
+        self.quick = 0;
+        self.listening = false;
+    }
+}
 type Found = Result<Vec<(Key, String)>, String>;
 impl App {
     pub(super) fn path_input(&mut self) -> &mut String {

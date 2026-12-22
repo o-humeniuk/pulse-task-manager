@@ -6,6 +6,8 @@ pub(super) enum Control {
     Window(usize),
     Freeze,
     Sort(usize),
+    ShowMore,
+    Ports(Key),
 }
 pub(super) struct Diagnostics {
     trends: Trends,
@@ -13,6 +15,7 @@ pub(super) struct Diagnostics {
     tab: usize,
     span: usize,
     paused: bool,
+    show_more: bool,
     col: usize,
     descending: bool,
 }
@@ -24,6 +27,7 @@ impl Default for Diagnostics {
             tab: 0,
             span: 15,
             paused: false,
+            show_more: false,
             col: 1,
             descending: true,
         }
@@ -58,6 +62,18 @@ impl App {
     pub(super) fn control(&mut self, control: Control) {
         let d = &mut self.diag;
         match control {
+            Control::ShowMore => d.show_more = !d.show_more,
+            Control::Ports(key) => {
+                if !self.s.processes.iter().any(|p| p.key == key) {
+                    self.show("Process changed. Select a current row.");
+                    return;
+                }
+                self.navigate(2);
+                self.tools.port_filter();
+                self.view.query = format!("pid:{}", key.pid);
+                return;
+            }
+
             Control::Tab(n) => {
                 d.tab = n;
                 self.view.query.clear();
@@ -211,9 +227,9 @@ impl App {
         let y = 305.;
         let header = 38.;
         let top = y + header;
-        let height = 44.;
+        let height = 58.;
         let n = ((p.h - top - 45.) / height).floor().max(1.) as usize;
-        let unit = if w < 840. { 0.89 } else { 1. };
+        let unit = if w < 860. { 0.94 } else { 1.07 };
         let cols = [
             w - 565. * unit,
             89. * unit,
@@ -246,9 +262,9 @@ impl App {
             };
             let text = format!("{title}{arrow}");
             if i == 0 {
-                p.label(&text, [left + 14., y, cols[i] - 18., header], -12, c.sub)
+                p.label(&text, [left + 14., y, cols[i] - 18., header], -14, c.fg)
             } else {
-                p.num(&text, [left, y, cols[i] - 10., header], 12, c.sub)
+                p.num(&text, [left, y, cols[i] - 10., header], 14, c.fg)
             }
             left += cols[i];
         }
@@ -260,8 +276,14 @@ impl App {
             .iter()
             .enumerate()
             .filter_map(|(i, r)| {
-                let keep = (tab == 0 || r.kind.is_some())
+                let keep = (self.diag.show_more
+                    || r.samples > 0
+                    || !r.bindings.is_empty()
+                    || !query.is_empty()
+                    || tab == 1)
+                    && (tab == 0 || r.kind.is_some())
                     && (query.is_empty()
+                        || r.bindings.iter().any(|v| format!(":{v}") == query)
                         || r.name.to_lowercase().contains(&query)
                         || r.key.pid.to_string().contains(&query)
                         || r.kind.is_some_and(|k| k.to_lowercase().contains(&query)));
@@ -278,17 +300,57 @@ impl App {
                 p,
                 Hit::Row(key),
                 [x + 4., y + 1., w - 8., height - 2.],
-                false,
+                self.selected == Some(key),
             );
             let r = &self.diag.report.rows[i];
-            p.label(&r.name, [x + 14., y + 1., cols[0] - 21., 22.], -13, c.fg);
-            let kind = r.kind.unwrap_or("Host");
-            let detail = if r.samples == 0 {
-                format!("{}   ·   {kind}   ·   Limited", key.pid)
+            p.label(&r.name, [x + 14., y + 4., cols[0] - 22., 26.], 16, c.fg);
+            let suffix = if r.samples == 0 {
+                "   ·   Restricted".to_owned()
             } else {
-                format!("{}   ·   {kind}   ·   {} samples", key.pid, r.samples)
+                r.kind.map(|k| format!("   ·   {k}")).unwrap_or_default()
             };
-            p.label(&detail, [x + 14., y + 21., cols[0] - 18., 19.], 12, c.sub);
+            let mut label_width = cols[0] - 20.;
+            if !r.bindings.is_empty() {
+                let port = if r.bindings.len() == 1 {
+                    format!(":{}", r.bindings[0])
+                } else {
+                    format!(":{} +{}", r.bindings[0], r.bindings.len() - 1)
+                };
+                let width = if r.bindings.len() == 1 { 64. } else { 97. };
+                let rect = [x + cols[0] - width - 5., y + 30., width, 24.];
+                self.hits.push((rect, Hit::Diag(Control::Ports(key))));
+                p.fill(
+                    rect,
+                    5.,
+                    if inside(rect, self.mouse) {
+                        c.edge
+                    } else {
+                        c.hover
+                    },
+                    false,
+                );
+                p.center(&port, rect, -14, c.fg);
+                label_width -= width + 3.;
+            }
+            let info = format!("PID {}{suffix}", key.pid);
+            p.label(
+                if (info.len() as f32) * 7. > label_width {
+                    ""
+                } else {
+                    &info
+                },
+                [x + 14., y + 29., label_width, 24.],
+                14,
+                c.sub,
+            );
+            if (info.len() as f32) * 7. > label_width {
+                p.label(
+                    &format!("PID {}", key.pid),
+                    [x + 14., y + 29., label_width, 24.],
+                    14,
+                    c.sub,
+                )
+            }
             let mut a = x + cols[0];
             for (idx, value) in [
                 percent(r.avg),
@@ -309,7 +371,12 @@ impl App {
                 } else {
                     c.fg
                 };
-                p.num(value, [a, y, width - 10., height], 13, ink);
+                p.num(
+                    value,
+                    [a, y, width - 9., height],
+                    if w < 860. { 14 } else { 16 },
+                    ink,
+                );
                 a += width;
             }
         }
@@ -318,16 +385,29 @@ impl App {
         }
         self.bar(p, x + w, top, n, matches.len(), self.view.offset);
         let note = if tab == 1 {
-            "Groups use executable names. WSL and VM totals may include several workloads."
+            "VM totals may include multiple workloads."
         } else {
-            "Δ RAM tracks working set change. I/O includes all transfers. Select a row to inspect."
+            "Double-click to inspect. Select a port for its owner."
         };
-        p.label(note, [x, p.h - 40., w - 100., 32.], 12, c.sub);
-        p.num(
-            &format!("{} rows", matches.len()),
-            [x + w - 96., p.h - 40., 96., 32.],
-            12,
-            c.sub,
-        );
+        if !self.quick_info(p, x, w) {
+            self.btn(
+                p,
+                Hit::Diag(Control::ShowMore),
+                [x, p.h - 39., 164., 33.],
+                if self.diag.show_more {
+                    "Hide restricted"
+                } else {
+                    "Show restricted"
+                },
+                self.diag.show_more,
+            );
+            p.label(note, [x + 178., p.h - 40., w - 283., 34.], 13, c.sub);
+            p.num(
+                &format!("{} rows", matches.len()),
+                [x + w - 100., p.h - 40., 98., 32.],
+                14,
+                c.sub,
+            );
+        }
     }
 }

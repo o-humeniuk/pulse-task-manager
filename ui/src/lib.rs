@@ -79,6 +79,8 @@ struct App {
     s: Sample,
     hist: History,
     ins: Option<Inspector>,
+    selected: Option<Key>,
+    tap: Option<(Key, Instant, Point)>,
     hits: Vec<(Rect, Hit)>,
     mouse: Point,
     focus: bool,
@@ -190,6 +192,8 @@ impl App {
             s: Sample::default(),
             hist: History::default(),
             ins: None,
+            selected: None,
+            tap: None,
             hits: vec![],
             mouse: (-1., -1.),
             focus: false,
@@ -309,6 +313,21 @@ impl App {
     }
     fn click(&mut self, h: HWND) {
         let act = self.hit();
+        if !matches!(act, Some(Hit::Row(_))) {
+            self.tap = None
+        }
+        if matches!(
+            act,
+            Some(
+                Hit::Filter(_)
+                    | Hit::Mode(_)
+                    | Hit::Search
+                    | Hit::Diag(Control::Tab(_))
+                    | Hit::Diag(Control::ShowMore)
+            )
+        ) {
+            self.selected = None
+        }
         self.tools.editing = false;
         self.focus = false;
         if act != Some(Hit::Run) {
@@ -394,7 +413,21 @@ impl App {
             }
             Hit::Sort(n) => self.view.sort(n),
             Hit::Back => self.ins = None,
-            Hit::Row(k) | Hit::Member(k) => self.inspect(k),
+            Hit::Row(k) => {
+                let double = self.tap.take().is_some_and(|(last, time, at)| {
+                    last == k
+                        && time.elapsed().as_millis() < unsafe { GetDoubleClickTime() } as u128
+                        && (at.0 - self.mouse.0).abs() <= 6.
+                        && (at.1 - self.mouse.1).abs() <= 6.
+                });
+                self.selected = Some(k);
+                if double {
+                    self.inspect(k)
+                } else {
+                    self.tap = Some((k, Instant::now(), self.mouse))
+                }
+            }
+            Hit::Member(k) => self.inspect(k),
             Hit::Tab(n) => {
                 if let Some(i) = &mut self.ins {
                     i.tab = n;
@@ -428,6 +461,8 @@ impl App {
         });
     }
     fn navigate(&mut self, n: usize) {
+        self.selected = None;
+        self.tap = None;
         self.tools.selection = None;
         if n == 4 {
             if self.page != 4 {
@@ -459,7 +494,13 @@ impl App {
                     self.run = false;
                     self.focus = false
                 } else {
-                    self.ins = None
+                    self.ins = None;
+                    self.selected = None;
+                }
+            }
+            VK_RETURN if !self.focus && self.ins.is_none() && self.selected.is_some() => {
+                if let Some(k) = self.selected {
+                    self.inspect(k)
                 }
             }
             VK_RETURN if self.run => self.launch(),
@@ -470,6 +511,7 @@ impl App {
             }
             VK_RETURN => self.focus = false,
             VK_K if ctrl => {
+                self.selected = None;
                 self.focus = true;
                 self.run = false;
                 self.ins = None;

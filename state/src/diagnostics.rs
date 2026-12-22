@@ -32,6 +32,7 @@ pub struct Suspect {
     pub io: Option<f64>,
     pub threads: u32,
     pub samples: usize,
+    pub bindings: Vec<u16>,
 }
 #[derive(Default)]
 pub struct Report {
@@ -114,6 +115,10 @@ impl Trends {
                 .collect(),
             ..Default::default()
         };
+        let mut bindings = HashMap::<u32, Vec<u16>>::new();
+        for v in s.ports.iter().filter(|v| v.serving()) {
+            bindings.entry(v.pid).or_default().push(v.number)
+        }
         for p in &s.processes {
             let series = self.series.get(&p.key);
             let samples = series.map_or(0, |v| v.len().min(n));
@@ -124,7 +129,11 @@ impl Trends {
                 None
             };
             let growth = p.memory.zip(baseline).map(|(now, then)| now - then);
+            let mut ports = bindings.remove(&p.key.pid).unwrap_or_default();
+            ports.sort_unstable();
+            ports.dedup();
             result.rows.push(Suspect {
+                bindings: ports,
                 key: p.key,
                 name: p.name.clone(),
                 kind: workload(&p.name),

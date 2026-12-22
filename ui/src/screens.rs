@@ -383,7 +383,12 @@ impl App {
             let y = top + 38. * j as f32;
             let t = &r.p;
             p.line((x + 1., y), (x + w - 1., y), c.edge, 0.7);
-            self.area(p, Hit::Row(t.key), [x + 4., y + 2., w - 8., 34.], false);
+            self.area(
+                p,
+                Hit::Row(t.key),
+                [x + 4., y + 2., w - 8., 34.],
+                self.selected == Some(t.key),
+            );
             let depth = r.depth.min(5) as f32 * 11.;
             let start = x + 14. + depth;
             if r.depth > 0 {
@@ -456,9 +461,12 @@ impl App {
             )
         }
         self.bar(p, x + w, top, n, rows.len(), self.view.offset);
+        if self.quick_info(p, x, w) {
+            return;
+        }
         p.label(
             &format!(
-                "{} {}    ·    Select a row to inspect",
+                "{} {}    ·    Double-click to inspect",
                 rows.len(),
                 if self.view.pro { "processes" } else { "groups" }
             ),
@@ -495,6 +503,44 @@ impl App {
         }
     }
 
+    pub(super) fn quick_info(&mut self, p: &mut Paint, x: f32, w: f32) -> bool {
+        let Some(key) = self.selected else {
+            return false;
+        };
+        let Some(t) = self.s.processes.iter().find(|t| t.key == key) else {
+            return false;
+        };
+        let c = p.c;
+        let n = self
+            .s
+            .ports
+            .iter()
+            .filter(|v| v.pid == key.pid && key.pid != 0)
+            .count();
+        let r = [x, p.h - 40., w, 38.];
+        p.fill(r, 7., c.panel, true);
+        p.label(&t.name, [x + 12., r[1], w - 510., 38.], -14, c.fg);
+        p.label(
+            &format!(
+                "PID {}    ·    {} threads    ·    {} endpoints    ·    {}",
+                key.pid,
+                t.threads,
+                n,
+                bytes(t.memory, false)
+            ),
+            [x + w - 487., r[1], 375., 38.],
+            14,
+            c.sub,
+        );
+        self.btn(
+            p,
+            Hit::Member(key),
+            [x + w - 108., r[1] + 3., 102., 32.],
+            "Inspect   ↵",
+            true,
+        );
+        true
+    }
     fn inspector(&mut self, p: &mut Paint, x: f32, w: f32) {
         let c = p.c;
         let mut ins = self.ins.take().unwrap();
