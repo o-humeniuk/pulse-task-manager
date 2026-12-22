@@ -1,6 +1,7 @@
 use super::*;
 #[derive(Default, Clone)]
 pub struct Details {
+    pub allowed: bool,
     pub threads: Vec<String>,
     pub modules: Vec<String>,
     pub affinity: usize,
@@ -16,6 +17,7 @@ pub fn inspect(key: Key) -> Details {
         if h.times().map(|x| x.0) != Some(key.birth) {
             return d;
         }
+        d.allowed = checked(key, 0).is_ok();
         d.priority = match GetPriorityClass(h.0) {
             NORMAL_PRIORITY_CLASS => "Normal",
             BELOW_NORMAL_PRIORITY_CLASS => "Below normal",

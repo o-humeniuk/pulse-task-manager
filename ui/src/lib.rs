@@ -29,6 +29,7 @@ use windows_sys::Win32::{
 };
 #[derive(Clone, Copy, PartialEq)]
 enum Hit {
+    RefreshInspector,
     ToggleDiagnostics,
     Snapshot,
     DockerSort(usize),
@@ -413,6 +414,15 @@ impl App {
             }
             Hit::Sort(n) => self.view.sort(n),
             Hit::Back => self.ins = None,
+            Hit::RefreshInspector => {
+                if let Some(i) = &self.ins {
+                    let (key, tab) = (i.key, i.tab);
+                    self.inspect(key);
+                    if let Some(i) = &mut self.ins {
+                        i.tab = tab
+                    }
+                }
+            }
             Hit::Row(k) => {
                 let double = self.tap.take().is_some_and(|(last, time, at)| {
                     last == k

@@ -34,6 +34,9 @@ impl Default for Diagnostics {
     }
 }
 impl Diagnostics {
+    pub(super) fn series(&self, key: Key, i: usize) -> Vec<Option<f64>> {
+        self.trends.series(key, i)
+    }
     pub(super) fn record(&mut self, s: &Sample, active: bool) {
         self.trends.record(s);
         if active {

@@ -559,80 +559,249 @@ impl App {
             c.fg,
         );
         let left = w - 294.;
-        p.fill([x, 134., left, p.h - 156.], 12., c.panel, true);
-        let tabs = ["Threads", "Modules", "Ports", "Group"];
+        let d = &ins.details;
+        let restricted = key.pid <= 4
+            || key.birth == 0
+            || key.pid == std::process::id()
+            || (!self.demo && !d.allowed);
+        let siblings = self
+            .s
+            .processes
+            .iter()
+            .filter(|v| v.name.eq_ignore_ascii_case(&t.name))
+            .count();
+        let mut tabs = vec!["Overview", "Threads", "Modules", "Ports"];
+        if siblings > 1 {
+            tabs.push("Group")
+        }
+        if ins.tab >= tabs.len() {
+            ins.tab = 0;
+            ins.scroll = 0
+        }
+        let tw = (left - 8.) / tabs.len() as f32;
         for (i, title) in tabs.iter().enumerate() {
             self.btn(
                 p,
                 Hit::Tab(i),
-                [
-                    x + 12. + (left - 24.) * i as f32 / 4.,
-                    146.,
-                    (left - 24.) / 4.,
-                    34.,
-                ],
+                [x + (i as f32) * tw, 131., tw - 2., 36.],
                 title,
                 i == ins.tab,
-            )
+            );
         }
-        let d = &ins.details;
-        let mut group = vec![];
-        let lines = match ins.tab {
-            0 => d.threads.clone(),
-            1 => d.modules.clone(),
-            2 => self
-                .s
-                .ports
-                .iter()
-                .filter(|v| v.pid == key.pid)
-                .map(|v| format!("{}   {}:{}    {}", v.protocol, v.address, v.number, v.state))
-                .collect(),
-            _ => self
+        let endpoints = self
+            .s
+            .ports
+            .iter()
+            .filter(|v| v.pid == key.pid && key.pid != 0)
+            .collect::<Vec<_>>();
+        if ins.tab == 0 {
+            self.scroll_max = 0;
+            let protected = key.pid == 0 || key.pid == 4;
+            if protected {
+                p.fill([x, 184., left, 152.], 12., c.panel, true);
+                p.label(
+                    if key.pid == 0 {
+                        "System idle time"
+                    } else {
+                        "Windows kernel"
+                    },
+                    [x + 18., 195., left - 36., 38.],
+                    19,
+                    c.fg,
+                );
+                p.label(
+                    if key.pid == 0 {
+                        "This entry represents unused CPU capacity."
+                    } else {
+                        "This entry accounts for Windows kernel work."
+                    },
+                    [x + 18., 238., left - 36., 30.],
+                    15,
+                    c.sub,
+                );
+                p.label(
+                    "Manage individual apps from Processes.",
+                    [x + 18., 272., left - 36., 30.],
+                    15,
+                    c.sub,
+                );
+            } else {
+                let cw = (left - 12.) / 2.;
+                let ch = ((p.h - 355.) / 2.).clamp(96., 158.);
+                for (i, (title, value)) in [
+                    ("CPU", percent(t.cpu)),
+                    ("Working set", bytes(t.memory, false)),
+                    ("I/O rate", bytes(t.disk, true)),
+                    ("GPU", percent(t.gpu)),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let a = x + (cw + 12.) * (i % 2) as f32;
+                    let y = 181. + (ch + 10.) * (i / 2) as f32;
+                    p.fill([a, y, cw, ch], 11., c.panel, true);
+                    p.label(title, [a + 15., y + 7., cw - 30., 23.], -14, c.sub);
+                    let text = if value == "—" {
+                        "Not available"
+                    } else {
+                        &value
+                    };
+                    p.label(
+                        text,
+                        [a + 15., y + 29., cw - 25., 31.],
+                        if value == "—" { 16 } else { 21 },
+                        c.fg,
+                    );
+                    let points = self.diag.series(key, i);
+                    let max = if i == 0 || i == 3 {
+                        100.
+                    } else {
+                        points.iter().flatten().copied().fold(1., f64::max)
+                    };
+                    if points.iter().any(Option::is_some) {
+                        p.chart([a + 15., y + 65., cw - 30., ch - 77.], &points, max, c.fg)
+                    }
+                }
+            }
+            let y = if protected {
+                350.
+            } else {
+                181. + 2. * (((p.h - 355.) / 2.).clamp(96., 158.) + 10.)
+            };
+            p.fill([x, y, left, 126.], 11., c.panel, true);
+            let parent = self
                 .s
                 .processes
                 .iter()
-                .filter(|v| v.name.eq_ignore_ascii_case(&t.name))
-                .map(|v| {
-                    group.push(v.key);
+                .find(|v| v.key.pid == t.parent && v.key.pid != 0 && v.key.birth <= key.birth)
+                .map(|v| format!("{}   ·   PID {}", v.name, t.parent))
+                .unwrap_or_else(|| "Not available".into());
+            for (i, (title, val)) in [
+                ("Parent", parent),
+                ("Threads", t.threads.to_string()),
+                (
+                    "Endpoints",
                     format!(
-                        "{}     PID {}     {}",
-                        v.name,
-                        v.key.pid,
-                        bytes(v.memory, false)
-                    )
-                })
-                .collect(),
-        };
-        let n = ((p.h - 224.) / 32.) as usize;
-        self.scroll_max = lines.len().saturating_sub(n);
-        ins.scroll = ins.scroll.min(self.scroll_max);
-        for (j, s) in lines.iter().enumerate().skip(ins.scroll).take(n) {
-            let r = [
-                x + 16.,
-                193. + 32. * (j - ins.scroll) as f32,
-                left - 32.,
-                32.,
-            ];
-            if let Some(&k) = group.get(j) {
-                self.area(p, Hit::Member(k), r, k == key);
+                        "{} total    ·    {} listening or bound",
+                        endpoints.len(),
+                        endpoints.iter().filter(|v| v.serving()).count()
+                    ),
+                ),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let b = y + 6. + i as f32 * 38.;
+                p.label(title, [x + 16., b, 104., 38.], 14, c.sub);
+                p.label(val, [x + 122., b, left - 135., 38.], 15, c.fg);
             }
-            p.label(s, [r[0] + 5., r[1], r[2] - 10., 32.], 14, c.fg)
+            if !endpoints.is_empty() && y + 174. < p.h {
+                self.btn(
+                    p,
+                    Hit::Diag(Control::Ports(key)),
+                    [x, y + 138., 191., 34.],
+                    "View hosts and ports",
+                    true,
+                )
+            }
+        } else {
+            p.fill([x, 180., left, p.h - 201.], 12., c.panel, true);
+            let mut group = vec![];
+            let lines = match ins.tab {
+                1 => d.threads.clone(),
+                2 => d.modules.clone(),
+                3 => endpoints
+                    .iter()
+                    .map(|v| format!("{}   {}     {}", v.protocol, v.endpoint(), v.state))
+                    .collect(),
+                _ => self
+                    .s
+                    .processes
+                    .iter()
+                    .filter(|v| v.name.eq_ignore_ascii_case(&t.name))
+                    .map(|v| {
+                        group.push(v.key);
+                        format!(
+                            "PID {}     {}     {}",
+                            v.key.pid,
+                            v.name,
+                            bytes(v.memory, false)
+                        )
+                    })
+                    .collect(),
+            };
+            let n = ((p.h - 250.) / 39.).max(1.) as usize;
+            self.scroll_max = lines.len().saturating_sub(n);
+            ins.scroll = ins.scroll.min(self.scroll_max);
+            p.label(
+                &format!("{} {}", lines.len(), tabs[ins.tab].to_lowercase()),
+                [x + 17., 189., 168., 36.],
+                15,
+                c.fg,
+            );
+            if ins.tab == 3 && !lines.is_empty() {
+                self.btn(
+                    p,
+                    Hit::Diag(Control::Ports(key)),
+                    [x + left - 206., 188., 190., 34.],
+                    "View hosts and ports",
+                    true,
+                )
+            } else if !restricted && ins.tab <= 2 {
+                self.btn(
+                    p,
+                    Hit::RefreshInspector,
+                    [x + left - 129., 188., 112., 34.],
+                    "Refresh",
+                    true,
+                )
+            }
+            for (j, s) in lines.iter().enumerate().skip(ins.scroll).take(n) {
+                let r = [
+                    x + 10.,
+                    227. + 39. * (j - ins.scroll) as f32,
+                    left - 20.,
+                    38.,
+                ];
+                if let Some(&k) = group.get(j) {
+                    self.area(p, Hit::Member(k), r, k == key);
+                }
+                p.line((r[0], r[1]), (r[0] + r[2], r[1]), c.edge, 0.6);
+                p.label(s, [r[0] + 9., r[1], r[2] - 18., 38.], 15, c.fg);
+            }
+            if lines.is_empty() {
+                p.center(
+                    if ins.tab == 3 && self.s.ports_ok {
+                        "No open ports"
+                    } else {
+                        "Not available"
+                    },
+                    [x, 240., left, 80.],
+                    16,
+                    c.sub,
+                )
+            }
+            self.bar(p, x + left, 227., n, lines.len(), ins.scroll);
         }
-        if lines.is_empty() {
-            p.center(
-                if ins.tab == 2 && self.s.ports_ok {
-                    "No open ports"
-                } else {
-                    "Not available"
-                },
-                [x, 200., left, 80.],
-                14,
-                c.sub,
-            )
-        }
-        self.bar(p, x + left, 192., n, lines.len(), ins.scroll);
         let a = x + left + 16.;
-        p.fill([a, 134., 278., p.h - 156.], 12., c.panel, true);
+        if restricted {
+            p.fill([a, 134., 278., 157.], 12., c.panel, true);
+            p.label("Read only", [a + 18., 149., 240., 32.], 18, c.fg);
+            for (i, line) in [
+                "Windows protects this process",
+                "or its identity is unavailable.",
+                "Process controls are disabled.",
+            ]
+            .iter()
+            .enumerate()
+            {
+                p.label(line, [a + 18., 190. + 26. * i as f32, 243., 26.], 14, c.sub)
+            }
+            self.ins = Some(ins);
+            return;
+        }
+        let end_y = (p.h - 123.).min(418.);
+        p.fill([a, 134., 278., end_y - 134. + 99.], 12., c.panel, true);
         let a = a + 16.;
         p.label(
             &format!(
@@ -713,7 +882,7 @@ impl App {
             if t.eco { c.eco } else { c.fg },
         );
         for i in 0..2 {
-            let r = [a, p.h - 123. + i as f32 * 43., 246., 36.];
+            let r = [a, end_y + i as f32 * 43., 246., 36.];
             p.fill(r, 7., c.panel, true);
             self.area(p, Hit::Action(Action::End, i == 1), r, false);
             p.center(

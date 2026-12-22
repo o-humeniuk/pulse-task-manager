@@ -8,6 +8,7 @@ struct Point {
     cpu: Option<f64>,
     mem: Option<f64>,
     io: Option<f64>,
+    gpu: Option<f64>,
 }
 #[derive(Clone, Copy, Default)]
 pub struct Reading {
@@ -78,6 +79,19 @@ fn mean(xs: impl Iterator<Item = Option<f64>>) -> Option<f64> {
     (n > 0).then(|| sum / n as f64)
 }
 impl Trends {
+    pub fn series(&self, key: Key, i: usize) -> Vec<Option<f64>> {
+        self.series
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .map(|x| match i {
+                0 => x.cpu,
+                1 => x.mem,
+                2 => x.io,
+                _ => x.gpu,
+            })
+            .collect()
+    }
     pub fn record(&mut self, s: &Sample) {
         if self.history.len() == LIMIT {
             self.history.pop_front();
@@ -100,6 +114,7 @@ impl Trends {
                 cpu: p.cpu,
                 mem: p.memory,
                 io: p.disk,
+                gpu: p.gpu,
             });
             next.insert(p.key, points);
         }
