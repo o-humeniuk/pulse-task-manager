@@ -488,6 +488,7 @@ pub mod docker;
 pub mod endpoint;
 pub mod history;
 mod names;
+pub mod power;
 pub mod pressure;
 pub mod wsl;
 pub use actions::*;
