@@ -27,7 +27,7 @@ For a synthetic process list suitable for screenshots, run `cargo run --locked -
 - **Performance** displays 60 live samples. Scroll for individual disks, network adapters, logical CPUs and available temperature sensors. Hover over a graph to inspect a reading. Temperature names come from Windows thermal zones. Their physical location depends on firmware.
 - **Locks & Ports** lists TCP and UDP endpoints with local port filters, including `:80*` for local apps on ports such as 8080 or 8091. Double-click a row or press Enter for details. Ctrl, Shift and Delete work as on Processes and end the applications that own the selected endpoints. A second line under the process shows the main class or JAR of a Java application, or the Windows services the process runs. Search matches these names too. Java names come from the status file each JVM publishes in the temp folder of the current user. Command arguments are not kept. Export CSV creates a new file beside the application using the filtered rows. The Flush DNS command asks before clearing the system resolver cache.
 - **File locks** accepts a local file or folder path. Release lock asks the selected app to close its windows. Save work if prompted and scan again. End process is a separate, destructive action.
-- **Settings** switches the theme for the current session.
+- **Settings** switches the theme for the current session and sets the Windows CPU limit (maximum processor state of the active power plan) for plugged in and battery. Windows keeps that limit after Pulse closes.
 
 ## Safety and measurement limits
 

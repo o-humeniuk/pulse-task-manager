@@ -24,6 +24,47 @@ impl App {
             if hovered || active { p.c.fg } else { p.c.sub },
         )
     }
+    /// The Windows CPU limit card on the Settings page.
+    fn limits(&mut self, p: &mut Paint, x: f32, body: f32) {
+        let c = p.c;
+        p.fill([x, 180., body, 172.], 12., c.panel, true);
+        p.label("CPU limit", [x + 22., 192., 300., 30.], 16, c.fg);
+        let note = [x + 22., 222., body - 44., 24.];
+        let limits = match &self.power {
+            Some(Ok(limits)) => limits.clone(),
+            Some(Err(_)) => return p.label("Not available", note, 13, c.sub),
+            None => return p.label("Reading…", note, 13, c.sub),
+        };
+        p.label(
+            &format!(
+                "Windows maximum processor state  ·  {} plan  ·  stays after Pulse closes",
+                limits.plan
+            ),
+            note,
+            13,
+            c.sub,
+        );
+        let rows = [
+            ("Plugged in", power::Source::Ac, limits.ac),
+            ("On battery", power::Source::Dc, limits.dc),
+        ];
+        let count = power::PRESETS.len();
+        for (j, (name, source, value)) in rows.into_iter().enumerate() {
+            let y = 258. + j as f32 * 44.;
+            p.label(name, [x + 22., y, 110., 36.], 14, c.fg);
+            p.num(&format!("{value}%"), [x + 132., y, 56., 36.], 13, c.fg);
+            for (i, preset) in power::PRESETS.into_iter().enumerate() {
+                // A value that is not offered, such as 85%, highlights no button.
+                self.btn(
+                    p,
+                    Hit::Limit(source, preset),
+                    [x + body - 14. - (count - i) as f32 * 62., y, 54., 36.],
+                    &preset.to_string(),
+                    preset == value,
+                );
+            }
+        }
+    }
     pub(super) fn screen(&mut self, p: &mut Paint) {
         let c = p.c;
         let w = p.w;
@@ -244,6 +285,7 @@ impl App {
                         t == self.theme,
                     )
                 }
+                self.limits(p, x, body);
             }
         }
         if self.run {

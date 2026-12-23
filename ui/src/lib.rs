@@ -41,6 +41,7 @@ enum Hit {
     Tool(Tool),
     Page(usize),
     Theme(Theme),
+    Limit(power::Source, u32),
     Search,
     Run,
     Pin,
@@ -67,6 +68,7 @@ enum Event {
     Found(String, Result<Vec<(Key, String)>, String>),
     Details(Key, Details),
     Notice(String),
+    Power(Result<power::Limits, String>),
     Archive(Box<Archive>),
 }
 #[derive(Default)]
@@ -108,6 +110,8 @@ struct App {
     scroll_max: usize,
     archive: Archive,
     range: usize,
+    /// Windows CPU limits for the Settings page. Empty until the first read returns.
+    power: Option<Result<power::Limits, String>>,
 }
 fn demo_sample(n: f64) -> Sample {
     let mut s = Sample {
@@ -248,6 +252,7 @@ impl App {
             diag: Diagnostics::default(),
             archive: Archive::empty(),
             range: 0,
+            power: None,
         }
     }
     fn show(&mut self, message: impl Into<String>) {
@@ -282,6 +287,7 @@ impl App {
                     self.show(r.unwrap_or_else(|e| e))
                 }
                 Event::Notice(m) => self.show(m),
+                Event::Power(result) => self.power = Some(result),
                 Event::Wsl(result) => {
                     self.linux.busy = false;
                     self.linux.at = Some(Instant::now());
@@ -451,6 +457,7 @@ impl App {
             Hit::Page(n) => self.navigate(n),
             Hit::ToggleDiagnostics => self.toggle_diagnostics(),
             Hit::Theme(t) => self.theme = t,
+            Hit::Limit(source, percent) => self.limit(source, percent),
             Hit::Tool(tool) => self.tool(h, tool),
             Hit::Range(n) => {
                 self.range = n;
@@ -649,6 +656,40 @@ impl App {
         self.tools.editing = false;
         self.view.query.clear();
         self.view.offset = 0;
+        if n == 3 {
+            self.load_power()
+        }
+    }
+    fn load_power(&mut self) {
+        if self.demo {
+            self.power = Some(Ok(power::Limits {
+                plan: "Balanced".into(),
+                ac: 100,
+                dc: 99,
+            }));
+            return;
+        }
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(Event::Power(power::read()));
+        });
+    }
+    /// Sets the Windows maximum processor state. One more click reverts it, so no prompt.
+    fn limit(&mut self, source: power::Source, percent: u32) {
+        if self.demo {
+            self.show("Actions are disabled in demo mode");
+            return;
+        }
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let message = match power::set(source, percent) {
+                Ok(()) => format!("CPU limit set to {percent}% {}", source.label()),
+                Err(e) => e,
+            };
+            let _ = tx.send(Event::Notice(message));
+            // Read back so the card shows what Windows kept, also after a refusal.
+            let _ = tx.send(Event::Power(power::read()));
+        });
     }
     fn toggle_diagnostics(&mut self) {
         let next = if self.page == 4 { self.last_page } else { 4 };
